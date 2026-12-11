@@ -3,7 +3,7 @@
 源文档 §3.2「模型接口：可配置 LLM API」。
 
 接口形态沿用织忆 `ai-companion-agent` 的 `BaseLLMClient`（Apache-2.0，已移植，见
-`docs/ported-from-tapestry.md`），但**只留需要的四个方法**，
+`NOTICE.md 的代码出处`），但**只留需要的四个方法**，
 丢掉织忆那层产品化的 provider 绑定（primary_chat / provider_registry / api_key_store）——
 CodeInsight 是单用户本地工具，不需要账号与路由那套。
 """

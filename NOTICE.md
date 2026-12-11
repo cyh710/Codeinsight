@@ -9,7 +9,7 @@ CodeInsight 以 **Apache License 2.0** 发布，完整条款见 [`LICENSE`](./LI
 
 | 组件 | 许可 | 位置 | 说明 |
 |---|---|---|---|
-| Tapestry（织忆） | Apache-2.0 | 部分代码移植 | `docs/ported-from-tapestry.md` 记录了移植了哪些文件、改了什么、丢弃了什么 |
+| Tapestry（织忆） | Apache-2.0 | 部分代码移植 | 移植范围与修改见本文“代码出处” |
 | SQLite FTS5 | 公有领域（SQLite 本身） | 内置 | 关键词检索通道；unicode61 分词器 |
 | numpy | BSD-3-Clause | 依赖（pip） | 稠密向量暴力余弦 |
 | FastAPI / Starlette / Pydantic | MIT | 依赖（pip） | API 与数据模型层 |
@@ -65,7 +65,7 @@ CodeInsight 以 **Apache License 2.0** 发布，完整条款见 [`LICENSE`](./LI
 | Blinker documentation | MIT | https://blinker.readthedocs.io/en/stable/ |
 
 > 教材内容在问答中**单独标注为「教材；非项目代码证据」**，与项目 `citations` 分开，
-> 不会与代码事实混用（见 `docs/decisions/` 与 `answer_policy.py`）。
+> 不会与代码事实混用（见 [来源约定](PROJECT.md#回答与来源) 与 `answer_policy.py`）。
 
 ---
 
@@ -83,3 +83,21 @@ CodeInsight 以 **Apache License 2.0** 发布，完整条款见 [`LICENSE`](./LI
 
 本项目按「现状」提供，不含任何明示或暗示的担保。
 使用者应自行评估其适用性，并遵守其所用模型服务与数据源的条款。
+
+## 5. 代码出处
+
+部分代码来自 [Tapestry（织忆）](https://github.com/cyh710/Tapestry) 的 `agent-v1` 分支，按 Apache-2.0 许可使用。两者是独立项目，无运行时依赖。
+移植代码保留原版权及出处；本节是 Apache-2.0 §4(d) 的出处声明组成部分。
+
+| 文件 | 来源 | 改动 |
+|---|---|---|
+| `src/codeinsight/storage/sqlite.py` | `backend/storage/sqlite.py` | 基本照搬。加了 `foreign_keys=ON`、`apply_schema()`、`db_path()` |
+| `src/codeinsight/llm/provider.py` | `backend/llm/client.py` 的 `BaseLLMClient` | **只保留接口形状**。丢掉织忆那层产品化 provider 绑定（`primary_chat` / `provider_registry` / `api_key_store`）——CodeInsight 是单用户本地工具，不需要账号与路由 |
+| `src/codeinsight/agent/tool.py` | `backend/agent/tools.py` 的工具定义模式 | 改为 Protocol + `ToolResult(content/data)` 分离。织忆是数据驱动的 schema 列表 + if/elif 分发，这里用 Protocol 便于加 `mutating` 标记与审批扩展 |
+| `src/codeinsight/llm/transport.py` | `backend/llm/transport.py` | 基本照搬：3 次指数退避 + 抖动、同 origin 连续失败 3 次冷却 20s、**流只在首字节前重试**。错误类型改成本项目的 `UpstreamError` |
+| `src/codeinsight/llm/response_parser.py` | `backend/llm/response_parser.py` | 整份拿 `extract_json()`：围栏 / `<think>` / 尾部闲话 / 字符串内未转义引号 / `{{…}}` 双层包裹 |
+| `src/codeinsight/agent/context.py` | `backend/services/agent_runner.py` 的 `_messages_from_events` | **思路移植，代码重写**：交互组不可拆 + 两层字节预算。当前持久化结果／单消息／上下文默认上限为 80,000／24,000／64,000 字节，见配置 |
+| `frontend/` 初始基建 | 织忆 `frontend/` | M4 已复制通用组件、主题、SSE 解析／代理与请求封装，并重写业务组件。后续多会话、材料页签、布局与阅读功能已在本项目独立演进，不能把当前文件清单等同于初始复制清单 |
+
+向量存储、业务组件和当前工作台由本项目独立实现或演进。
+Tapestry 的角色、桌宠、微信与分支记忆功能未作为产品功能引入。

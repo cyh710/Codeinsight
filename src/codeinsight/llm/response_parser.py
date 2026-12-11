@@ -1,7 +1,7 @@
 """从模型回复里抠出 JSON。
 
 移植自织忆 `ai-companion-agent` `backend/llm/response_parser.py`（Apache-2.0，
-见 `docs/ported-from-tapestry.md`）。处理的都是**真实出现过**的坏格式：
+见 `NOTICE.md 的代码出处`）。处理的都是**真实出现过**的坏格式：
 
 - ` ```json … ``` ` 围栏；
 - MiniMax 的 `<think>…</think>` 思考泄漏进正文；

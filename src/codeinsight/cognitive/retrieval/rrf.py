@@ -2,7 +2,7 @@
 
 移植自织忆 `backend/core/chunk_bm25.py::reciprocal_rank_fusion`
 （`ai-companion-agent` @ `agent-v1`，Apache-2.0），
-见 `docs/ported-from-tapestry.md`。
+见 `NOTICE.md 的代码出处`。
 
 **为什么用 RRF 而不是加权求和**：
 

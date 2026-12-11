@@ -1,8 +1,8 @@
 /**
  * CodeInsight 前端类型定义 · 冻结
  *
- * 与 `docs/api-contract.md` **一一对应**。改动必须先走 `docs/requests/` 流程，
- * 由 A 线同时改契约与本文件。
+ * 与根目录 `API.md` 配套。契约改动必须先按 `AGENTS.md` 对齐，
+ * 同步契约、类型、实现和测试。
  *
  * 约定：
  * - 字段名沿用后端的 snake_case，**不做 camelCase 转换**（少一层映射，少一处错）。

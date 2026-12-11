@@ -1,7 +1,7 @@
 """带重试与熔断的上游 HTTP 传输。
 
 源文档 §3.2「可配置 LLM API」。移植自织忆 `ai-companion-agent`
-`backend/llm/transport.py`（Apache-2.0，见 `docs/ported-from-tapestry.md`）：
+`backend/llm/transport.py`（Apache-2.0，见 `NOTICE.md 的代码出处`）：
 保留重试策略与同源熔断，去掉与产品绑定的 provider 路由。
 
 为什么这两件事值得单独一层：

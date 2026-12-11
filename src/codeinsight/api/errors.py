@@ -117,7 +117,7 @@ def install_error_handlers(app: FastAPI) -> None:
                 "error": {
                     "code": "bad_request",
                     "title": "参数不合法",
-                    "hint": "对照 docs/api-contract.md 检查请求体字段",
+                    "hint": "对照 API.md 检查请求体字段",
                     "detail": str(exc.errors()[:3]),
                 }
             },

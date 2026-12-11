@@ -78,7 +78,7 @@ ci dump-fixture --repo "D:/path/to/some-repo" --ref agent-v1 \
   届时重跑一次 `ci dump-fixture` 就会自动带上。
 - `flows` 要等 **A 线 M2** 的流程检测（A5）。
 
-在它们到位之前，C 线的概念卡界面可以先按契约 `docs/api-contract.md` §6 的形状做 mock。
+在它们到位之前，C 线的概念卡界面可以先按契约 `API.md` §6 的形状做 mock。
 
 ### `dst_name` 的匹配规则（**B 线必读**）
 

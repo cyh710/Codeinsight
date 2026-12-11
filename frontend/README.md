@@ -3,10 +3,10 @@
 可恢复的 AI 工作台：左栏项目、对话／文件，中间对话／关系图／时间线，
 右栏代码、教材、概念等多页签材料。侧栏可开关、拖动调宽，窄窗口在对话与材料之间切换。
 
-- 基建复制自织忆 `ai-companion-agent@agent-v1`（ADR 0013），
-  出处清单见 [`docs/ported-from-tapestry.md`](../docs/ported-from-tapestry.md)。
-- API 契约见 [`docs/api-contract.md`](../docs/api-contract.md)（冻结），
-  TS 类型见 [`src/api/types.ts`](src/api/types.ts)（冻结，改动走 `docs/requests/`）。
+- 基建复制自织忆 `ai-companion-agent@agent-v1`，
+  出处清单见 [NOTICE 代码出处](../NOTICE.md#5-代码出处)。
+- API 契约见 [API.md](../API.md)（冻结），
+  TS 类型见 [`src/api/types.ts`](src/api/types.ts)（冻结，改动先按根目录 `AGENTS.md` 对齐）。
 
 ## 运行
 

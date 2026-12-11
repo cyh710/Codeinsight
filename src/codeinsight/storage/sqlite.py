@@ -1,7 +1,7 @@
 """统一 SQLite 连接工厂。
 
 移植自 Tapestry（`ai-companion-agent` @ `agent-v1`，Apache-2.0）的
-`backend/storage/sqlite.py`，见 `docs/ported-from-tapestry.md`。
+`backend/storage/sqlite.py`，见 `NOTICE.md 的代码出处`。
 
 要点保持一致：
 - 每个连接都要设安全 pragma（WAL / busy_timeout / synchronous），

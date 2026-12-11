@@ -32,7 +32,7 @@ frontend/.vite/
 .env.*
 !.env.example
 
-# 本机 MCP 配置（含本机绝对路径与项目名，不入库；模板见 docs/mcp.md）
+# 本机 MCP 配置（含本机绝对路径与项目名，不入库；模板见 MCP.md）
 .mcp.json
 
 # 编辑器与系统
@@ -46,3 +46,6 @@ Thumbs.db
 e2e/
 e2e_*.txt
 e2e_*.log
+
+# 本地文档与工作记录
+/docs/
