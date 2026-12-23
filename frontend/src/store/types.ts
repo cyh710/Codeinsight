@@ -70,6 +70,8 @@ export interface ChatMessage {
   knowledgeSources?: KnowledgeHit[]
   learningEntries?: LearningTarget[]
   learningTargets?: LearningTarget[]
+  webSources?: import('../api/types').WebSource[]
+  knowledgeLinks?: import('../api/types').KnowledgeLink[]
   knowledgeError?: string | null
   /** 编排执行元数据（契约 §16.2）。识别为开发任务时非空，渲染 ExecutionCard。 */
   execution?: import('../api/types').ExecutionMetadata | null
@@ -120,10 +122,13 @@ export interface ChatStore {
   startCompose: (pid: number | null, options?: { preserveDraft?: boolean; fresh?: boolean }) => void
   /** 启动界面里切换项目（不打开/创建会话）。 */
   setComposeProject: (pid: number | null) => void
+  /** 输入区联网开关：默认允许主模型按需联网，可手动关闭。 */
+  webEnabled: boolean
+  setWebEnabled: (value: boolean) => void
   /** 当前流的中止器（"停止"按钮用）。 */
   _abortController: AbortController | null
 
-  sendMessage: (projectId: number, question: string, options?: { preserveDraft?: boolean; reading?: ReadingContext | null; origin?: import('../api/types').ActionOrigin }) => Promise<void>
+  sendMessage: (projectId: number, question: string, options?: { preserveDraft?: boolean; reading?: ReadingContext | null; origin?: import('../api/types').ActionOrigin; webEnabled?: boolean }) => Promise<void>
   stopStreaming: () => void
   reset: () => void
   /**
@@ -193,6 +198,7 @@ export type RightPanel =
   | { mode: 'concept'; conceptId: string }
   | { mode: 'knowledge-tree' }
   | { mode: 'knowledge'; target: LearningTarget }
+  | { mode: 'webpage'; url: string; title?: string; snippet?: string; pageId?: number }
   | { mode: 'file'; path: string; lineno: number; version?: string; indexEpoch?: number; sourceKind?: 'workspace' | 'index'; contentSha?: string; versionMissing?: boolean }
 
 export interface WorkbenchStore {
@@ -246,6 +252,7 @@ export interface WorkbenchStore {
   setTreeFilter: (q: string) => void
   openKnowledge: (target: LearningTarget) => void
   openKnowledgeTree: () => void
+  openWebpage: (input: { url: string; title?: string; snippet?: string; pageId?: number }) => void
   goBack: () => void
   goForward: () => void
   returnToCode: () => void

@@ -4,7 +4,7 @@
  */
 import { useLayoutEffect, useRef } from 'react'
 import { useStore } from 'zustand'
-import { BookOpen, Code2, Pin, RotateCcw, Send, Square, X } from 'lucide-react'
+import { BookOpen, Code2, Globe, Pin, RotateCcw, Send, Square, X } from 'lucide-react'
 import { chatStore } from '../../store/chatStore'
 import { projectStore } from '../../store/projectStore'
 import { workbenchStore } from '../../store/workbenchStore'
@@ -19,6 +19,7 @@ export default function InputBox() {
   const mode = useStore(workbenchStore, (s) => s.readingMode)
   const value = useStore(chatStore, (s) => s.draft)
   const loading = useStore(chatStore, (s) => s.loading)
+  const webEnabled = useStore(chatStore, (s) => s.webEnabled)
   const readingTitle = reading ? reading.kind === 'knowledge'
     ? `${reading.title ?? reading.topic_id}${reading.section_title ? ` · ${reading.section_title}` : ''}`
     : `${reading.path}:${reading.lineno}${reading.end_lineno ? `–${reading.end_lineno}` : ''}` : ''
@@ -80,6 +81,18 @@ export default function InputBox() {
             <Square size={13} strokeWidth={2} />
           </button>
         ) : (
+          <>
+          <button
+            type="button"
+            aria-pressed={webEnabled}
+            aria-label={webEnabled ? '联网搜索已开启' : '联网搜索已关闭'}
+            title={webEnabled ? '允许按需联网（点击关闭）' : '本次不联网（点击开启）'}
+            onClick={() => chatStore.getState().setWebEnabled(!webEnabled)}
+            className={`flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2 text-[11px] transition-colors ${webEnabled ? 'border-accent/40 bg-accent-soft/60 text-accent' : 'border-slate-200 text-slate-400 hover:text-slate-600'}`}
+          >
+            <Globe size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>联网</span>
+          </button>
           <button
             type="button"
             onClick={submit}
@@ -90,6 +103,7 @@ export default function InputBox() {
           >
             <Send size={14} strokeWidth={1.8} />
           </button>
+          </>
         )}
       </div>
     </div>

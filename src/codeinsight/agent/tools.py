@@ -39,7 +39,13 @@ class ToolServices:
     """`explain_concept(deep)` 才用到；没有就退回 textbook 讲解。"""
 
     learning: Any = None
-    """B 线的教材桥（`LearningBridge`）。有它就多注册两个知识工具。"""
+    """B 线的教材桥（`LearningBridge`）；保留给显式阅读与探索目标校验。"""
+
+    hub: Any = None
+    """统一知识库服务（`KnowledgeHub`）：教材 + 项目专题 + 参考资料。"""
+
+    web_service: Any = None
+    """联网服务（DeepSeek WebService）；与主模型 Provider 解耦，有可用密钥才注册工具。"""
 
     execution_available: bool = False
     """执行器可用（配置了执行器、命令可寻、项目是 git 仓库）时才注册执行计划工具。"""
@@ -217,12 +223,21 @@ def build_tools(services: ToolServices) -> ToolRegistry:
     ]
     if services.execution_available:
         tools.append(ProposeExecutionTool(services))
-    if services.learning is not None:
-        # 教材工具与项目工具分开：它们返回的是教学资料，`data` 里**没有**
-        # citations——教材命中不能变成项目事实（见 answer_policy）。
-        from codeinsight.cognitive.concepts.tools import build_learning_tools
+    if services.hub is not None:
+        # 知识工具与项目工具分开：它们返回资料内容，data 里没有项目 citations，
+        # 知识命中不能变成项目事实。
+        from codeinsight.cognitive.knowledge.tools import build_knowledge_tools
 
         tools.extend(
-            build_learning_tools(services.learning, max_bytes=services.budget.max_tool_result_bytes)
+            build_knowledge_tools(
+                services.hub,
+                project_id=services.project_id,
+                max_bytes=services.budget.max_tool_result_bytes,
+                web_service=services.web_service,
+            )
         )
+    if services.web_service is not None and getattr(services.web_service, "available", False):
+        from codeinsight.agent.tools_web import ReadWebpageTool, WebSearchTool
+
+        tools.extend([WebSearchTool(services), ReadWebpageTool(services)])
     return ToolRegistry(tools)

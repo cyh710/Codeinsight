@@ -131,11 +131,18 @@ def test_real_api_restores_context_after_app_restart_and_replays_request(reposit
     try:
         with TestClient(create_app()) as client:
             cid = client.post("/projects/1/conversations").json()["id"]
+            topic = client.get("/knowledge/topics/sql-database").json()
             request = {
                 "project_id": 1,
                 "conversation_id": cid,
                 "request_id": "stable",
                 "question": "SQL 是什么",
+                "reading_context": {
+                    "kind": "knowledge",
+                    "topic_id": topic["id"],
+                    "section_id": topic["sections"][0]["id"],
+                    "version": topic["version"],
+                },
             }
             first = client.post("/query", json=request)
             assert first.status_code == 200 and first.json()["knowledge_sources"]

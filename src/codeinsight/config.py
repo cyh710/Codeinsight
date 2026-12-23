@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     embedding_api_key: str = ""
     embedding_dim: int = 1024
 
+    # ── DeepSeek 官方联网搜索 / 网页读取 ───────────────────
+    web_search_api_key: str = ""
+    """独立 DeepSeek 搜索 API Key；留空时可复用 models.json 中的 DeepSeek 密钥。"""
+    web_search_base_url: str = "https://api.deepseek.com/v1"
+    web_search_timeout_s: float = 60.0
+    web_search_enabled: bool = True
+
     # ── 切块（工程决定）────────────────────────────────────
     max_chunk_lines: int = 120
     """超大符号二次切分的行数上限。符号原子 ≠ 块原子。"""

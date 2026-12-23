@@ -93,7 +93,7 @@ export async function jsonRequest<T>(path: string, init?: RequestInit): Promise<
     res = await fetch(`${BASE}${path}`, {
       ...init,
       headers: {
-        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
         ...init?.headers,
       },
     })

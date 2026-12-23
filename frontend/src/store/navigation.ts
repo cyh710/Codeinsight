@@ -35,7 +35,8 @@ export async function restoreLocation() {
         (panel.mode === 'file' && typeof panel.path === 'string' && Number.isInteger(panel.lineno)) ||
         (panel.mode === 'symbol' && typeof panel.qualname === 'string') ||
         (panel.mode === 'knowledge' && typeof panel.target?.topic_id === 'string' && typeof panel.target?.version === 'string') ||
-        (panel.mode === 'concept' && typeof panel.conceptId === 'string') || panel.mode === 'evidence' || panel.mode === 'knowledge-tree')
+        (panel.mode === 'concept' && typeof panel.conceptId === 'string') || panel.mode === 'evidence' || panel.mode === 'knowledge-tree' ||
+        (panel.mode === 'webpage' && typeof panel.url === 'string' && /^https?:\/\//.test(panel.url)))
         || (panel?.mode === 'exploration' && panel.projectId === pid && typeof panel.conversationId === 'string' && typeof panel.requestId === 'string' && typeof panel.target?.topic_id === 'string')
       if (valid) workbenchStore.getState().openMaterial(panel)
     } else {

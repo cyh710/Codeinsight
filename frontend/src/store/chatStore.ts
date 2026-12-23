@@ -92,6 +92,8 @@ export function applySseEvent(
         knowledgeSources: event.data.knowledge_sources ?? [],
         learningEntries: event.data.learning_entries ?? [],
         learningTargets: event.data.learning_targets ?? [],
+        webSources: event.data.web_sources ?? [],
+        knowledgeLinks: event.data.knowledge_links ?? [],
         knowledgeError: event.data.knowledge_error,
         sourceHeadCommit: event.data.source_head_commit,
         exploration: event.data.exploration,
@@ -134,6 +136,13 @@ interface Client {
   retry?: { rid: string; question: string; reading: ReadingContext | null }
 }
 const browserApi = () => typeof window !== 'undefined' && !isMockMode
+function readWebEnabled(): boolean {
+  try {
+    return localStorage.getItem('ci.web.enabled') !== '0'
+  } catch {
+    return true
+  }
+}
 export function createChatActions(set: Set, get: Get) {
   const clients = new Map<string, Client>()
   let active: Client | null = null
@@ -185,6 +194,11 @@ export function createChatActions(set: Set, get: Get) {
     nextCursor: null, turnsCursor: null, taskId: null, search: '', allProjects: false,
     archived: false, find: '', focusRequest: null,
     composing: false, composeProjectId: null, pendingConversationId: null,
+    webEnabled: readWebEnabled(),
+    setWebEnabled: (value: boolean) => {
+      try { localStorage.setItem('ci.web.enabled', value ? '1' : '0') } catch { /* 本地偏好写入失败不影响本次会话。 */ }
+      set({ webEnabled: value })
+    },
     setDraft: (draft: string) => {
       if (active) {
         active.draft = draft; set({ draft })
@@ -379,7 +393,7 @@ export function createChatActions(set: Set, get: Get) {
     switchProject: async (pid: number) => {
       await get().activateProject(pid)
     },
-    sendMessage: async (pid: number, question: string, options?: { preserveDraft?: boolean; reading?: import('../api/types').ReadingContext | null; origin?: import('../api/types').ActionOrigin }) => {
+    sendMessage: async (pid: number, question: string, options?: { preserveDraft?: boolean; reading?: import('../api/types').ReadingContext | null; origin?: import('../api/types').ActionOrigin; webEnabled?: boolean }) => {
       const current = get()
       // 空白启动界面的第一条消息：本地先生成一个稳定会话 ID + 请求 ID，
       // 由 /query/stream 在服务端一次性创建会话；重试复用同一组 ID，不会多建会话。
@@ -429,8 +443,9 @@ export function createChatActions(set: Set, get: Get) {
       sync(client)
       if (browserApi()) await writeLocal(`pending:${key(pid, client.cid)}`, { rid: requestId, question, reading, preserveDraft: options?.preserveDraft })
       let acknowledged = false
+      const webEnabled = options?.webEnabled ?? get().webEnabled
       const result = await api.streamQuery({ project_id: pid, question, conversation_id: client.cid,
-        request_id: requestId, ...(options?.origin ? { action_origin: options.origin } : {}), ...(reading ? { reading_context: reading } : {}) }, event => {
+        request_id: requestId, web_enabled: webEnabled, ...(options?.origin ? { action_origin: options.origin } : {}), ...(reading ? { reading_context: reading } : {}) }, event => {
         if (client.controller !== controller) return
         if (event.event === 'meta') {
           acknowledged = true; client.taskId = event.data.task_id; client.retry = undefined

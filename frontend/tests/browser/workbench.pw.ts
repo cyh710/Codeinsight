@@ -129,7 +129,7 @@ test('教材连续选区由服务端重读，取消后切材料不恢复关联',
   }
   await page.getByRole('button', { name: '取消关联', exact: true }).click()
   await reader(page).locator('[data-reading-scroll]').evaluate(e => { e.scrollTop = 900 })
-  await reader(page).getByRole('button', { name: '教材目录', exact: true }).click()
+  await reader(page).getByRole('button', { name: '知识库', exact: true }).click()
   await expect(page.locator('.reading-target')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '跟随阅读', exact: true })).toBeVisible()
 })

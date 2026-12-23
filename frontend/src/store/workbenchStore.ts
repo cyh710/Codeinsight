@@ -10,6 +10,7 @@ export function panelKey(panel: RightPanel): string { return JSON.stringify(pane
 export function materialKey(panel: RightPanel): string {
   if (panel.mode === 'exploration') return `exploration:${panel.projectId}:${panel.conversationId}:${panel.requestId}:${panel.target.topic_id}:${panel.target.section_id}:${panel.target.version}`
   if (panel.mode === 'knowledge') return `knowledge:${panel.target.topic_id}:${panel.target.version}`
+  if (panel.mode === 'webpage') return `webpage:${panel.url}`
   if (panel.mode === 'file') return `file:${panel.path}:${panel.version ?? ''}${panel.indexEpoch === undefined ? '' : `:epoch:${panel.indexEpoch}`}:${panel.sourceKind ?? ''}:${panel.contentSha ?? ''}${panel.versionMissing ? ':missing' : ''}`
   if (panel.mode === 'symbol') return `symbol:${panel.qualname}:${panel.version ?? ''}`
   if (panel.mode === 'concept') return `concept:${panel.conceptId}`
@@ -18,10 +19,11 @@ export function materialKey(panel: RightPanel): string {
 export function materialTitle(panel: RightPanel): string {
   if (panel.mode === 'exploration') return `理解：${panel.target.section_title ?? panel.target.title}`
   if (panel.mode === 'knowledge') return panel.target.title
+  if (panel.mode === 'webpage') return panel.title || panel.url
   if (panel.mode === 'file') return panel.path.split('/').at(-1) || panel.path
   if (panel.mode === 'symbol') return panel.qualname.split('.').at(-1) || panel.qualname
   if (panel.mode === 'concept') return panel.conceptId
-  return panel.mode === 'knowledge-tree' ? '教材目录' : '回答来源'
+  return panel.mode === 'knowledge-tree' ? '知识库' : '回答来源'
 }
 const empty = () => ({
   workspaceKey: null,
@@ -87,6 +89,7 @@ const workspace = hotState(import.meta.hot, 'workspace', () => {
       openMaterial: panel => navigate(panel, panel.mode === 'file' ? panel.path : get().selectedPath),
       openKnowledge: target => navigate({ mode: 'knowledge', target }),
       openKnowledgeTree: () => navigate({ mode: 'knowledge-tree' }),
+      openWebpage: input => navigate({ mode: 'webpage', ...input }),
       backToEvidence: () => navigate({ mode: 'evidence' }),
       openEvidence: messageId => { set({ newEvidence: false }); navigate({ mode: 'evidence', ...(messageId ? { messageId } : {}) }) },
       goBack: () => move(get().historyIndex - 1), goForward: () => move(get().historyIndex + 1),

@@ -192,6 +192,10 @@ class Answer:
     knowledge_sources: list[dict[str, Any]] = field(default_factory=list)
     learning_entries: list[dict[str, Any]] = field(default_factory=list)
     learning_targets: list[dict[str, Any]] = field(default_factory=list)
+    web_sources: list[dict[str, Any]] = field(default_factory=list)
+    """本回合联网搜索/读页返回的外部来源；与项目代码引用分开放。"""
+    knowledge_links: list[dict[str, Any]] = field(default_factory=list)
+    """按当前问题语义关联到的知识库资料（阅读入口，不是回答证据）。"""
     reading_status: str = "none"
     knowledge_error: str | None = None
     exploration: dict[str, Any] | None = None

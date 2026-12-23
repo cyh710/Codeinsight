@@ -24,6 +24,7 @@ import WorkspacePanel from './components/common/WorkspacePanel'
 import ProjectIndexNotice from './components/tree/ProjectIndexNotice'
 import BackendVersionNotice from './components/common/BackendVersionNotice'
 import SettingsModal from './components/settings/SettingsModal'
+import CognitionModal from './components/settings/CognitionModal'
 import './workbench.css'
 import './workbench-density.css'
 import './workbench-motion.css'
@@ -37,6 +38,7 @@ const SPLIT_WIDTH = 1
 export default function App() {
   const layout = useStore(layoutStore)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [cognitionOpen, setCognitionOpen] = useState(false)
   const saving = useStore(persistenceStore)
   const newEvidence = useStore(workbenchStore, s => s.newEvidence)
   useEffect(() => {
@@ -100,7 +102,7 @@ export default function App() {
       <ProjectIndexNotice />
       <main className={`wb-main ${single ? 'wb-single' : ''} ${layout.full ? 'wb-full' : ''}`}>
         <WorkspacePanel id="workspace-left" side="left" open={layout.left && !layout.full} overlay={leftOverlay}>
-          <UnifiedSidebar onOpenSettings={() => setSettingsOpen(true)} />
+          <UnifiedSidebar onOpenSettings={() => setSettingsOpen(true)} onOpenCognition={() => setCognitionOpen(true)} />
         </WorkspacePanel>
         <SplitHandle side="left" overlay={leftOverlay} />
         {layout.left && leftOverlay && !layout.full && !(single && layout.right) && <button type="button" aria-label="关闭项目侧栏" className="wb-scrim" style={layout.right ? { right: 'calc(var(--right-width) + var(--split-width))' } : undefined} onClick={layout.toggleLeft} />}
@@ -113,6 +115,7 @@ export default function App() {
         </WorkspacePanel>
       </main>
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <CognitionModal open={cognitionOpen} onClose={() => setCognitionOpen(false)} />
     </div>
   )
 }

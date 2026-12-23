@@ -205,8 +205,25 @@ def test_knowledge_followup_reuses_versioned_chapter_without_project_citations(r
     with TestClient(create_app()) as client:
         cid = client.post("/projects/1/conversations").json()["id"]
         body = {"project_id": 1, "conversation_id": cid}
-        first = client.post("/query", json={**body, "question": "SQL 是什么"}).json()
-        assert first["evidence_review"]["status"] == "knowledge"
+        topic = client.get("/knowledge/topics/sql-database").json()
+        section = topic["sections"][0]
+        # 普通知识问答不自动注入教材；只有显式阅读目标才带入版本化章节。
+        plain = client.post("/query", json={**body, "question": "SQL 是什么"}).json()
+        assert plain["evidence_review"]["status"] == "unverified" and plain["knowledge_sources"] == []
+        first = client.post(
+            "/query",
+            json={
+                **body,
+                "question": "SQL 是什么",
+                "reading_context": {
+                    "kind": "knowledge",
+                    "topic_id": topic["id"],
+                    "section_id": section["id"],
+                    "version": topic["version"],
+                },
+            },
+        ).json()
+        assert first["evidence_review"]["status"] == "knowledge" and first["knowledge_sources"]
         answer = client.post("/query", json={**body, "question": "听不懂"}).json()
         assert answer["reading_status"] == "ok" and answer["knowledge_sources"]
         assert not answer["citations"] and not answer["tools_used"]

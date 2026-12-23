@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import {
-  Archive, ChevronDown, ChevronRight, Folder, FolderInput, Loader2, MoreHorizontal,
+  Archive, Brain, ChevronDown, ChevronRight, Folder, FolderInput, Loader2, MoreHorizontal,
   Search, Settings, SlidersHorizontal, SquarePen, X,
 } from 'lucide-react'
 import { projectStore } from '../../store/projectStore'
@@ -53,7 +53,7 @@ function StatusLine({ onRelocate }: { onRelocate: () => void }) {
   )
 }
 
-export default function UnifiedSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
+export default function UnifiedSidebar({ onOpenSettings, onOpenCognition }: { onOpenSettings: () => void; onOpenCognition?: () => void }) {
   const projects = useStore(projectStore, s => s.projects)
   const currentProjectId = useStore(projectStore, s => s.currentProjectId)
   const currentDetail = useStore(projectStore, s => s.currentDetail)
@@ -267,6 +267,7 @@ export default function UnifiedSidebar({ onOpenSettings }: { onOpenSettings: () 
       <div className="sidebar-bottom">
         {!projects.length && <button type="button" className="sidebar-empty-import" onClick={() => setImportOpen(true)}><FolderInput size={17} />导入第一个项目</button>}
         <button type="button" className="sidebar-settings" onClick={onOpenSettings}><Settings size={16} strokeWidth={1.8} aria-hidden="true" />模型设置</button>
+        {onOpenCognition && <button type="button" className="sidebar-settings" onClick={onOpenCognition}><Brain size={16} strokeWidth={1.8} aria-hidden="true" />认知画像</button>}
         <p className="sidebar-workspace-status" title={currentDetail?.root_path}>
           {currentDetail ? `${currentDetail.name} · ${currentDetail.files} 文件 · ${totalSymbols} 符号` : projects.length ? '选择一个项目' : '本地工作区'}
         </p>

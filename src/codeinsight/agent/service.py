@@ -24,6 +24,7 @@ from codeinsight.cognitive.concepts.learning_models import KnowledgeError
 from codeinsight.cognitive.concepts.library_loader import get_learning_library
 from codeinsight.cognitive.concepts.service import KnowledgeService
 from codeinsight.cognitive.embedding.siliconflow import SiliconFlowEmbedder
+from codeinsight.cognitive.knowledge.service import KnowledgeHub
 from codeinsight.cognitive.retrieval.retriever import (
     ALL_LANES,
     LANE_BM25,
@@ -88,6 +89,7 @@ def open_agent(
     budget: ContextBudget | None = None,
     config: RuntimeConfig | None = None,
     settings: Settings | None = None,
+    web_enabled: bool | None = None,
 ) -> AgentSession:
     """打开某个项目的 Agent 会话。
 
@@ -162,6 +164,22 @@ def open_agent(
 
         logging.getLogger(__name__).warning("内置知识库暂不可用：%s", exc)
 
+    # 统一知识库服务：内置教材只读资产 + 数据库中的项目专题/参考资料。
+    hub = KnowledgeHub(
+        conn,
+        library=learning.library if learning is not None else None,
+        embedder=embedder,
+    )
+
+    # 联网服务：独立于主模型 Provider；用户关闭或未配置密钥时不注册联网工具。
+    from codeinsight.web.deepseek import build_web_service, load_web_config
+
+    web_config = load_web_config(path.parent, conf)
+    use_web = web_config.enabled if web_enabled is None else bool(web_enabled)
+    web_service = build_web_service(path.parent, conf) if use_web else None
+    if web_service is not None and not web_service.available:
+        web_service = None
+
     execution_available = False
     try:
         from codeinsight.execution.selection import executor_available
@@ -181,10 +199,13 @@ def open_agent(
         concepts_dir=Path(concepts_dir) if concepts_dir else None,
         provider=provider,
         learning=learning,
+        hub=hub,
+        web_service=web_service,
         execution_available=execution_available,
     )
     runtime = AgentRuntime(
         learning=learning,
+        hub=hub,
         provider=provider,
         registry=build_tools(services),
         store=store if store is not None else _DEFAULT_STORE,

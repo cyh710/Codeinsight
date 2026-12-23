@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from codeinsight import __version__
 from codeinsight.api.auto_index import auto_index_loop, reset_auto_index_state
 from codeinsight.api.code import router as code_router
+from codeinsight.api.cognition import router as cognition_router
 from codeinsight.api.conversations import router as conversations_router
 from codeinsight.api.errors import install_error_handlers
 from codeinsight.api.executions import router as executions_router
@@ -28,6 +29,7 @@ from codeinsight.api.query import router as query_router
 from codeinsight.api.relocation import recover_relocations
 from codeinsight.api.settings import router as settings_router
 from codeinsight.api.structure import router as structure_router
+from codeinsight.api.web import router as web_router
 from codeinsight.config import settings
 from codeinsight.runtime_version import runtime_status
 from codeinsight.storage.conversations import ConversationRepository
@@ -80,6 +82,8 @@ def create_app() -> FastAPI:
     app.include_router(query_router)
     app.include_router(executions_router)
     app.include_router(settings_router)
+    app.include_router(web_router)
+    app.include_router(cognition_router)
 
     @app.get("/")
     def root() -> dict[str, str | bool]:

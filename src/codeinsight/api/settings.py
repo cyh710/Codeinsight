@@ -36,6 +36,17 @@ from codeinsight.llm.transport import (
     UpstreamError,
     request_with_retry,
 )
+from codeinsight.web.deepseek import (
+    DeepSeekWebService,
+    WebConfig,
+    WebSearchError,
+    _clean_base_url,
+    _clean_timeout,
+    load_web_config,
+    public_web_settings,
+    resolve_web_key,
+    save_web_config,
+)
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -286,5 +297,142 @@ async def discover_model_settings(body: ModelDiscoverIn) -> dict:
         "ok": True,
         "models": models[:500],
         "count": len(models),
+        "elapsed_ms": int((time.monotonic() - started) * 1000),
+    }
+
+
+# ── 联网服务（DeepSeek 官方 Search / Fetch API）───────────────────
+
+
+class WebSettingsIn(BaseModel):
+    enabled: bool | None = None
+    api_key: str | None = None
+    clear_api_key: bool = False
+    reuse_deepseek_key: bool | None = None
+    base_url: str | None = None
+    timeout_s: float | None = None
+
+
+class WebTestIn(BaseModel):
+    api_key: str | None = None
+    reuse_deepseek_key: bool | None = None
+    base_url: str | None = None
+    timeout_s: float | None = None
+
+
+def _saved_web_key() -> str:
+    """只读取 web.json 自己保存的 Key，避免把环境变量密钥回落写进文件。"""
+    import json
+
+    from codeinsight.web.deepseek import config_path
+
+    try:
+        raw = json.loads(config_path(settings.data_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(raw.get("api_key") or "").strip() if isinstance(raw, dict) else ""
+
+
+@router.get("/web")
+def get_web_settings() -> dict:
+    return public_web_settings(settings.data_dir, settings)
+
+
+@router.put("/web")
+def put_web_settings(body: WebSettingsIn) -> dict:
+    from pathlib import Path
+
+    current = load_web_config(settings.data_dir, settings)
+    try:
+        base_url = _clean_base_url(
+            body.base_url if body.base_url is not None else current.base_url,
+            current.base_url,
+        )
+    except ValueError as exc:
+        raise bad_request(str(exc), hint="检查联网服务 base_url（需 http/https）") from None
+    if body.clear_api_key:
+        api_key = ""
+    elif body.api_key is not None and body.api_key.strip():
+        api_key = body.api_key.strip()
+    else:
+        api_key = _saved_web_key()
+    config = WebConfig(
+        enabled=current.enabled if body.enabled is None else bool(body.enabled),
+        api_key=api_key,
+        reuse_deepseek_key=(
+            current.reuse_deepseek_key
+            if body.reuse_deepseek_key is None
+            else bool(body.reuse_deepseek_key)
+        ),
+        base_url=base_url,
+        timeout_s=_clean_timeout(
+            body.timeout_s if body.timeout_s is not None else current.timeout_s,
+            current.timeout_s,
+        ),
+    )
+    save_web_config(Path(settings.data_dir), config)
+    return public_web_settings(settings.data_dir, settings)
+
+
+@router.post("/web/test")
+async def test_web_settings(body: WebTestIn) -> dict:
+    current = load_web_config(settings.data_dir, settings)
+    try:
+        base_url = _clean_base_url(
+            body.base_url if body.base_url is not None else current.base_url, current.base_url
+        )
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc), "elapsed_ms": 0}
+    api_key = ""
+    if body.api_key is not None and body.api_key.strip():
+        api_key = body.api_key.strip()
+        source = "dedicated"
+    else:
+        reuse = (
+            current.reuse_deepseek_key
+            if body.reuse_deepseek_key is None
+            else bool(body.reuse_deepseek_key)
+        )
+        probe_config = WebConfig(
+            enabled=True,
+            api_key=_saved_web_key(),
+            reuse_deepseek_key=reuse,
+            base_url=base_url,
+            timeout_s=_clean_timeout(body.timeout_s, current.timeout_s),
+        )
+        api_key, source = resolve_web_key(settings.data_dir, probe_config)
+    if not api_key:
+        return {
+            "ok": False,
+            "code": "web_not_configured",
+            "error": "未找到可用的 DeepSeek 搜索 API Key：请填写独立 Key 或复用已配置的 DeepSeek 密钥。",
+            "elapsed_ms": 0,
+        }
+    service = DeepSeekWebService(
+        api_key=api_key,
+        base_url=base_url,
+        timeout_s=_clean_timeout(body.timeout_s, current.timeout_s),
+    )
+    started = time.monotonic()
+    try:
+        results = await service.search("DeepSeek", count=1)
+    except WebSearchError as exc:
+        return {
+            "ok": False,
+            "code": exc.code,
+            "error": str(exc),
+            "elapsed_ms": int((time.monotonic() - started) * 1000),
+        }
+    except Exception as exc:  # noqa: BLE001 —— 测试端点返回可读失败
+        return {
+            "ok": False,
+            "code": "web_failed",
+            "error": _probe_error(exc),
+            "elapsed_ms": int((time.monotonic() - started) * 1000),
+        }
+    return {
+        "ok": True,
+        "source": source,
+        "results": len(results),
         "elapsed_ms": int((time.monotonic() - started) * 1000),
     }

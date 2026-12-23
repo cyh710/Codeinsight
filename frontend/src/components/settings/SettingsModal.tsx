@@ -10,6 +10,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { CheckCircle2, Circle, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import Modal from '../common/Modal'
+import WebSettingsSection from './WebSettingsSection'
 import { api } from '../../api/dataSource'
 import { ApiError } from '../../api/client'
 import type {
@@ -753,7 +754,7 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
       widthClass="max-w-4xl"
       closeOnBackdrop={!dirty && !saving}
     >
-      <div className="space-y-3 text-sm text-slate-700">
+      <div className="max-h-[80vh] space-y-3 overflow-y-auto pr-1 text-sm text-slate-700">
         <p className="text-xs leading-relaxed text-slate-500">
           先选左侧供应商，在右侧贴入 API Key 并点「保存」即可开始提问。支持任意{' '}
           <span className="font-medium text-slate-700">OpenAI 兼容</span>与{' '}
@@ -1337,6 +1338,8 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
           </div>
         )}
+
+        <WebSettingsSection open={open} />
 
         <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-3">
           <div className="min-w-0 flex-1 text-[11px] leading-snug">

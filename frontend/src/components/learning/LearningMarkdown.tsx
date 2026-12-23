@@ -7,7 +7,7 @@ import rehypeKatex from 'rehype-katex'
 import rehypeHighlight from 'rehype-highlight'
 import 'katex/dist/katex.min.css'
 import 'highlight.js/styles/github.css'
-import type { Citation, KnowledgeAsset, LearningTarget } from '../../api/types'
+import type { Citation, KnowledgeAsset, LearningTarget, WebSource } from '../../api/types'
 import { workbenchStore } from '../../store/workbenchStore'
 import { resolveLearningLink } from './links'
 import './reading.css'
@@ -33,9 +33,21 @@ interface PieceProps {
   citations?: Citation[]
   onCitation?: (citation: Citation) => void
   onKnowledge?: (target: LearningTarget) => void
+  webSources?: WebSource[]
+  onWebSource?: (source: WebSource) => void
   variant: Variant
   citationHref?: (citation: Citation) => string | undefined
   excerptTarget?: LearningTarget
+}
+
+function normalizeUrl(url: string): string {
+  try {
+    const parsed = new URL(url.trim())
+    parsed.hash = ''
+    return parsed.toString().replace(/\/+$/, '').toLowerCase()
+  } catch {
+    return url.trim().replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase()
+  }
 }
 
 // 每个 Markdown 片段独立 memo：已闭合片段不会因尾部 delta 重新解析，
@@ -50,6 +62,8 @@ const MarkdownPiece = memo(function MarkdownPiece({
   citations,
   onCitation,
   onKnowledge,
+  webSources,
+  onWebSource,
   variant,
   citationHref,
   excerptTarget,
@@ -109,6 +123,29 @@ const MarkdownPiece = memo(function MarkdownPiece({
               <span>{children}</span>
             )
           }
+          const webSource =
+            href && /^https?:\/\//.test(href) && !streaming && webSources?.length
+              ? webSources.find(source => normalizeUrl(source.url) === normalizeUrl(href))
+              : undefined
+          if (webSource && onWebSource) {
+            return (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                title={`网页来源 · ${webSource.site_name || webSource.url}`}
+                className="web-citation inline-flex items-baseline gap-0.5 rounded bg-sky-50/80 px-1 text-sky-700 underline decoration-sky-300 underline-offset-2 hover:bg-sky-100"
+                onClick={event => {
+                  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+                  event.preventDefault()
+                  onWebSource(webSource)
+                }}
+              >
+                <span className="mr-0.5 text-[9px] font-semibold uppercase tracking-wide text-sky-500">网页</span>
+                {children}
+              </a>
+            )
+          }
           return href && /^https?:\/\//.test(href) ? (
             <a
               href={href}
@@ -152,6 +189,8 @@ const LearningMarkdown = memo(function LearningMarkdown({
   citations,
   onCitation,
   onKnowledge,
+  webSources,
+  onWebSource,
   variant = 'article',
   citationHref,
   excerptTarget,
@@ -164,15 +203,18 @@ const LearningMarkdown = memo(function LearningMarkdown({
   citations?: Citation[]
   onCitation?: (citation: Citation) => void
   onKnowledge?: (target: LearningTarget) => void
+  webSources?: WebSource[]
+  onWebSource?: (source: WebSource) => void
   variant?: Variant
   citationHref?: (citation: Citation) => string | undefined
   excerptTarget?: LearningTarget
 }) {
-  const handlers = useRef({ onCitation, citationHref, onKnowledge })
-  handlers.current = { onCitation, citationHref, onKnowledge }
+  const handlers = useRef({ onCitation, citationHref, onKnowledge, onWebSource })
+  handlers.current = { onCitation, citationHref, onKnowledge, onWebSource }
   const stableOnCitation = useCallback((citation: Citation) => { handlers.current.onCitation?.(citation) }, [])
   const stableCitationHref = useCallback((citation: Citation) => handlers.current.citationHref?.(citation), [])
   const stableOnKnowledge = useCallback((target: LearningTarget) => { handlers.current.onKnowledge?.(target) }, [])
+  const stableOnWebSource = useCallback((source: WebSource) => { handlers.current.onWebSource?.(source) }, [])
 
   // 摘录模式只保留与目标链接相关的单个 Markdown 块，沿用整段解析。
   const pieces = useMemo(
@@ -196,6 +238,8 @@ const LearningMarkdown = memo(function LearningMarkdown({
               citations={citations}
               onCitation={onCitation ? stableOnCitation : undefined}
               onKnowledge={onKnowledge ? stableOnKnowledge : undefined}
+              webSources={webSources}
+              onWebSource={onWebSource ? stableOnWebSource : undefined}
               variant={variant}
               citationHref={citationHref ? stableCitationHref : undefined}
               excerptTarget={excerptTarget}
