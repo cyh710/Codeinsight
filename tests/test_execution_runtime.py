@@ -378,3 +378,22 @@ def test_execution_endpoints_contract(mini: dict, monkeypatch: pytest.MonkeyPatc
     res = client.get(f"/projects/{pid}/executions/exec-nope")
     assert res.status_code == 404
     assert res.json()["error"]["code"] == "bad_request"
+
+
+def test_prompt_and_tool_encourage_propose_execution_for_feature_requests() -> None:
+    """开发识别不能只认“修 bug”：加功能/加字段类措辞也要走 propose_execution。
+
+    真机样本：用户说“为 TaskBoard 增加任务优先级功能”，模型只给了只读方案，
+    没有调用 propose_execution。提示词与工具描述都要写明这是提交修改请求的方式，
+    并且不能以“只能阅读”为由只给方案。
+    """
+    from codeinsight.agent.prompts import SYSTEM_PROMPT
+    from codeinsight.agent.tools_execution import ProposeExecutionTool
+
+    assert "propose_execution" in SYSTEM_PROMPT
+    assert "加功能/增加功能" in SYSTEM_PROMPT
+    assert "不要因为“当前只能阅读”" in SYSTEM_PROMPT
+
+    description = ProposeExecutionTool.description
+    assert "增加功能" in description
+    assert "这是把修改请求交给执行流程的正确方式" in description
