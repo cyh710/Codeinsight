@@ -210,3 +210,37 @@ def test_merge_requires_clean_user_repo(
         orchestrator.transition(pid, row["id"], "merge")
     assert exc.value.status_code == 409
     (mini_repo_indexed["repo"] / "draft.txt").unlink()
+
+
+# ─── 开发任务提醒（不是硬闸门，只附加一句提醒）────────────────
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "为 TaskBoard 增加任务优先级功能，要求字段默认 medium",
+        "帮我修复 TaskBoard 前端删除已完成任务后统计不更新的缺陷",
+        "请给 app.py 加一个限流函数",
+        "implement priority filter for tasks",
+    ],
+)
+def test_dev_task_hint_matches_modification_requests(question: str) -> None:
+    from codeinsight.execution.planner import dev_task_hint
+
+    assert "propose_execution" in dev_task_hint(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "对话流程是怎么走的？",
+        "为什么删除任务后统计不更新？",
+        "这个函数的原理是什么",
+        "帮我看看这个项目有哪些模块",
+        "如何理解这里的状态机",
+    ],
+)
+def test_dev_task_hint_skips_questions(question: str) -> None:
+    from codeinsight.execution.planner import dev_task_hint
+
+    assert dev_task_hint(question) == ""

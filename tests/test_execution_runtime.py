@@ -397,3 +397,42 @@ def test_prompt_and_tool_encourage_propose_execution_for_feature_requests() -> N
     description = ProposeExecutionTool.description
     assert "增加功能" in description
     assert "这是把修改请求交给执行流程的正确方式" in description
+
+
+def test_dev_task_hint_reaches_model_for_modification_request(mini: dict) -> None:
+    """模型可在首轮看到服务端提醒；普通问答不带提醒。"""
+    provider = FakeProvider([[StreamChunk(text="我先查看。", finish_reason="stop")]])
+    runtime = AgentRuntime(
+        provider=provider,
+        registry=_registry(mini),
+        repo_root=str(mini["repo"]),
+        config=RuntimeConfig(max_model_turns=1),
+    )
+    asyncio.run(
+        _collect(
+            [],
+            runtime,
+            project_id=mini["pid"],
+            question="为这个项目增加任务优先级功能",
+        )
+    )
+    first_user = next(m["content"] for m in provider.calls[0] if m["role"] == "user")
+    assert "propose_execution" in first_user
+
+    normal = FakeProvider([[StreamChunk(text="这是流程说明。", finish_reason="stop")]])
+    runtime2 = AgentRuntime(
+        provider=normal,
+        registry=_registry(mini),
+        repo_root=str(mini["repo"]),
+        config=RuntimeConfig(max_model_turns=1),
+    )
+    asyncio.run(
+        _collect(
+            [],
+            runtime2,
+            project_id=mini["pid"],
+            question="对话流程是怎么走的？",
+        )
+    )
+    normal_user = next(m["content"] for m in normal.calls[0] if m["role"] == "user")
+    assert "propose_execution" not in normal_user

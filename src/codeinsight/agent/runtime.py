@@ -160,6 +160,12 @@ class AgentRuntime:
         session_key = f"{project_id}:{conversation_id}"
         prior = self.store.history(session_key) if conversation_id else []
         goal = {"role": "user", "content": question}
+        if self._execution_available():
+            from codeinsight.execution.planner import dev_task_hint
+
+            hint = dev_task_hint(question)
+            if hint:
+                goal = {"role": "user", "content": goal["content"] + "\n\n" + hint}
         current: list[dict[str, Any]] = []
         initial_version = version(self.conn, project_id) if self.conn is not None else None
         followup = prepare_followup(self.conn, project_id, conversation_id, question, prior)
