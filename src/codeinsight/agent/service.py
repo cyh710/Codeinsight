@@ -36,6 +36,7 @@ from codeinsight.cognitive.retrieval.retriever import (
 from codeinsight.config import Settings
 from codeinsight.config import settings as default_settings
 from codeinsight.llm.openai_compat import LLMNotConfigured, OpenAICompatProvider
+from codeinsight.llm.profiles import resolve_provider
 from codeinsight.storage.sqlite import ensure_schema, open_sqlite
 
 DEFAULT_AGENT_LANES = frozenset({LANE_BM25, LANE_SYMBOL, LANE_CONCEPT, LANE_DENSE})
@@ -140,7 +141,10 @@ def open_agent(
         max_message_bytes=conf.max_context_message_bytes,
         max_tool_result_bytes=12_000,
     )
-    provider = provider if provider is not None else build_provider(conf)
+    if provider is None:
+        # 设置窗口保存的档案 / 环境变量优先；都没有时仍返回旧的 provider，
+        # 让 runtime 在真正调用时给出可操作的“未配置”提示。
+        provider = resolve_provider(path.parent, conf) or build_provider(conf)
 
     if concepts_dir is not None:
         from codeinsight.cognitive.indexing.concepts_sync import refresh_project_concepts
@@ -158,6 +162,15 @@ def open_agent(
 
         logging.getLogger(__name__).warning("内置知识库暂不可用：%s", exc)
 
+    execution_available = False
+    try:
+        from codeinsight.execution.selection import executor_available
+
+        execution_available = executor_available(Path(str(row["root_path"])))
+    except Exception:
+        # 执行只是可选能力；探测失败不能挡住普通问答。
+        execution_available = False
+
     services = ToolServices(
         conn=conn,
         project_id=project_id,
@@ -168,6 +181,7 @@ def open_agent(
         concepts_dir=Path(concepts_dir) if concepts_dir else None,
         provider=provider,
         learning=learning,
+        execution_available=execution_available,
     )
     runtime = AgentRuntime(
         learning=learning,
@@ -179,6 +193,7 @@ def open_agent(
         budget=budget,
         config=config
         or RuntimeConfig(
+            max_tokens=conf.llm_max_tokens,
             max_model_turns=conf.max_model_turns,
             max_tool_calls_per_turn=conf.max_tool_calls_per_turn,
         ),

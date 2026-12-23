@@ -63,7 +63,7 @@ def test_feedback_is_quoted_data_and_cannot_close_the_reference_block():
     )
     assert note.count("</讲解参照>") == 1
     assert "\\u003c/讲解参照\\u003e" in note
-    assert "事实须重新核对" in note
+    assert "不要当作当前项目事实" in note
 
 
 @pytest.mark.parametrize("limit", [600, 24_000])
@@ -82,7 +82,7 @@ async def test_runtime_uses_bounded_note_and_original_question_without_extra_cal
     assert TEACHING_POLICY in system
     assert messages[0]["content"].splitlines()[0] == "SQL 是什么？"
     assert sum(message_bytes(m) for m in messages) <= limit
-    assert parameters == {"max_tokens": 2000, "temperature": 0.0}
+    assert parameters == {"max_tokens": 100000, "temperature": 0.0}
     assert store.history("1:c")[0] == {"role": "user", "content": "SQL 是什么？"}
     if limit == 24_000:
         assert "SELECT name" in messages[0]["content"]
@@ -207,7 +207,7 @@ async def test_deep_uses_same_policy_and_preserves_source_budget_and_json_contra
         payload = json.loads(messages[0]["content"])
         assert TEACHING_POLICY in system and payload["knowledge"] == content
         assert len(messages[0]["content"].encode("utf-8")) <= 24_000
-        assert parameters == {"max_tokens": 3500, "temperature": 0.0}
+        assert parameters == {"max_tokens": 100000, "temperature": 0.0}
     assert "teaching_guidance" not in payload  # 资料接近预算时，不为样例挤掉资料。
     assert "先建立直觉，再说明机制" not in provider.calls[-1][0]
     # 本体缺少主题关键词时，不把另一个领域的例子塞进去。

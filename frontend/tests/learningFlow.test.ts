@@ -35,7 +35,7 @@ it('教材代码原样呈现，不把指数运算符或代码内学习地址改�
       onOpenCitation: () => {},
     }),
   )
-  expect(html).toContain('x ** 2')
+  expect(html.replace(/<[^>]+>/g, '')).toContain('x ** 2')
   expect(html).not.toContain('\u200b')
   expect(html).not.toContain('href="/learn/')
 })

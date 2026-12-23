@@ -103,5 +103,6 @@ export async function jsonRequest<T>(path: string, init?: RequestInit): Promise<
   if (!res.ok) {
     throw await toApiError(res)
   }
+  if (res.status === 204) return undefined as T
   return (await res.json()) as T
 }

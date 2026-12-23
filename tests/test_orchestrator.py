@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import time
 from pathlib import Path
@@ -15,23 +14,9 @@ import pytest
 
 from codeinsight.config import settings
 from codeinsight.execution import orchestrator, worktree
-from codeinsight.execution.planner import build_plan, classify, gate_is_dev_task
+from codeinsight.execution.planner import normalize_plan
 from codeinsight.storage.sqlite import db_path, ensure_schema, open_sqlite
 from fake_driver import FakeDriver
-
-
-class FakeProvider:
-    """照 test_runtime.py 的假模型形状：返回预置的 complete 文本。"""
-
-    model_id = "fake-model@1"
-
-    def __init__(self, replies: list[str]) -> None:
-        self.replies = list(replies)
-        self.calls: list[str] = []
-
-    async def complete(self, system, messages, **_kw) -> str:
-        self.calls.append(str(messages[-1].get("content", "")))
-        return self.replies.pop(0) if self.replies else "{}"
 
 
 @pytest.fixture
@@ -74,45 +59,37 @@ def _use_fake_driver(monkeypatch: pytest.MonkeyPatch, driver: FakeDriver) -> Non
     monkeypatch.setattr(orchestrator, "driver_from_settings", lambda: driver)
 
 
-# ─── 计划器 ───────────────────────────────────────────────────
+# ─── 计划归一 ─────────────────────────────────────────────────
 
 
-def test_gate_catches_dev_intent_and_lets_questions_pass() -> None:
-    assert gate_is_dev_task("帮我给 API 加个限流")
-    assert gate_is_dev_task("修复登录页面的空指针")
-    assert not gate_is_dev_task("对话流程是怎么走的？")
-    assert not gate_is_dev_task("jwt 是什么意思")
+def test_normalize_plan_drops_unknown_and_invalid_fields() -> None:
+    plan = normalize_plan(
+        {
+            "intent": "加限流",
+            "files": ["backend/api.py", 5, None, " backend/api.py ", ""],
+            "approach": "中间件",
+            "risks": ["误伤", "", 7],
+            "extra": "丢弃",
+        },
+        "帮我加限流",
+    )
+    assert plan == {
+        "intent": "加限流",
+        "files": ["backend/api.py"],
+        "approach": "中间件",
+        "risks": ["误伤"],
+    }
 
 
-@pytest.mark.asyncio
-async def test_classify_via_llm_and_degrades_safe() -> None:
-    assert await classify("帮我修 X", FakeProvider(['{"dev_task": true}'])) is True
-    assert await classify("帮我修 X", FakeProvider(['{"dev_task": false}'])) is False
-    # 坏输出 / 抛错都降级为 False（宁可漏判不可误判）
-    assert await classify("帮我修 X", FakeProvider(["not json"])) is False
-
-
-@pytest.mark.asyncio
-async def test_build_plan_normalizes_output() -> None:
-    provider = FakeProvider([
-        json.dumps({"intent": "加限流", "files": ["backend/api.py", 5, None],
-                    "approach": "中间件", "risks": ["误伤"], "extra": "丢弃"})
-    ])
-    plan = await build_plan("帮我加限流", provider, "backend/api.py:42 stream_chat")
-    assert plan["files"] == ["backend/api.py"]
-    assert plan["intent"] == "加限流"
-    assert "extra" not in plan
-
-
-@pytest.mark.asyncio
-async def test_build_plan_falls_back_to_minimal() -> None:
-    class Boom(FakeProvider):
-        async def complete(self, *a, **kw) -> str:
-            raise RuntimeError("llm down")
-
-    plan = await build_plan("帮我修 X", Boom([]), "")
-    assert plan["intent"] == "帮我修 X"
-    assert plan["files"] == []
+def test_normalize_plan_falls_back_to_minimal() -> None:
+    assert normalize_plan({}, "帮我修 X") == {
+        "intent": "帮我修 X",
+        "files": [],
+        "approach": "",
+        "risks": [],
+    }
+    assert normalize_plan("not a dict", "帮我修 X")["files"] == []
+    assert normalize_plan({"files": "not a list", "risks": None}, "q")["files"] == []
 
 
 # ─── 状态机 ───────────────────────────────────────────────────

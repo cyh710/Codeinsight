@@ -75,6 +75,25 @@ def test_search_and_project_isolation(repository):
         repo.get(2, "a")
 
 
+def test_delete_conversation_scoped_cascades_and_rejects_running(repository):
+    repo = repository
+    finish(repo, "a", "r1", "第一段", "答一")
+    finish(repo, "b", "r2", "第二段", "答二")
+    repo.reserve(1, "busy", "r3", "还在跑", None)
+
+    with pytest.raises(ValueError):
+        repo.delete(1, "busy")
+    with pytest.raises(LookupError):
+        repo.delete(2, "a")
+
+    repo.delete(1, "a")
+    with pytest.raises(LookupError):
+        repo.get(1, "a")
+    assert repo.turn(1, "a", "r1") is None
+    assert repo.turn(1, "b", "r2") is not None
+    assert repo.turn(1, "busy", "r3") is not None
+
+
 def test_v2_upgrade_and_legacy_backfill_preserve_project(repository, data_dir):
     conn = repository.conn
     conn.execute(

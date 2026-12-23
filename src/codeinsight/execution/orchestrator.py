@@ -331,9 +331,19 @@ async def _execute_and_review(task_id: str) -> None:
         return
 
     if result.ok:
-        summary_diff = worktree.diff_summary(
-            _task_worktree_of(row, task_id), result.commit_sha or ""
-        )
+        try:
+            summary_diff = worktree.diff_summary(
+                _task_worktree_of(row, task_id), result.commit_sha or ""
+            )
+        except Exception as exc:  # noqa: BLE001 —— 收尾失败也要把任务移出 executing
+            _cleanup_row_worktree(task_id)
+            _mark(
+                task_id,
+                FAILED,
+                summary=result.summary,
+                error=f"生成变更摘要失败：{type(exc).__name__}: {exc}",
+            )
+            return
         _mark(
             task_id,
             REVIEW,
@@ -350,17 +360,22 @@ async def _execute_and_review(task_id: str) -> None:
 def _do_merge(conn: sqlite3.Connection, row: dict[str, Any], target: str) -> None:
     """merge 动作的同步部分：干净检查 → 合入 → 交后台生成学习卡。"""
     repo_root = _repo_root(row)
-    if not worktree.repo_is_clean(repo_root):
-        raise TransitionError(
-            "用户工作区有未提交改动，请先处理（你的改动永远优先）", status_code=409
+    try:
+        if not worktree.repo_is_clean(repo_root):
+            raise TransitionError(
+                "用户工作区有未提交改动，请先处理（你的改动永远优先）", status_code=409
+            )
+        task = worktree.TaskWorktree(
+            path=Path(row["worktree_path"]),
+            branch=row["branch"],
+            base_commit=row["commit_before"] or "HEAD",
+            repo_root=repo_root,
         )
-    task = worktree.TaskWorktree(
-        path=Path(row["worktree_path"]),
-        branch=row["branch"],
-        base_commit=row["commit_before"] or "HEAD",
-        repo_root=repo_root,
-    )
-    merged_sha = worktree.merge_into_current(task, f"merge {row['id']}: {row['question'][:50]}")
+        merged_sha = worktree.merge_into_current(
+            task, f"merge {row['id']}: {row['question'][:50]}"
+        )
+    except worktree.WorktreeError as exc:
+        raise TransitionError(f"合入失败：{exc}", status_code=409) from exc
     _patch(conn, row["id"], status=target, commit_after=merged_sha, finished_at=sql_now())
     # 学习卡与清理在后台：增量索引以秒计，不该占住 HTTP 请求。
     _submit(row["id"], _finalize_learning(row["id"]))

@@ -96,18 +96,30 @@ export interface ChatStore {
   focusRequest: string | null
   setDraft: (value: string) => void
   setFind: (value: string) => void
-  refreshConversations: (more?: boolean) => Promise<void>
+  refreshConversations: (more?: boolean, silent?: boolean) => Promise<void>
   searchConversations: (query: string, all?: boolean, archived?: boolean) => void
   openConversation: (pid: number, cid: string, focusRequest?: string) => Promise<void>
   newConversation: (pid: number) => Promise<void>
+  clearActiveConversation: () => void
+  forgetConversation: (pid: number, cid: string) => Promise<void>
   updateConversation: (cid: string, patch: Record<string, unknown>, pid?: number) => Promise<void>
   loadMore: () => Promise<void>
   pollRunning: () => Promise<void>
   restoreQuestion: (message: ChatMessage) => void
   messages: ChatMessage[]
   streaming: boolean
-  /** 连续追问用；空串 = 新会话。 */
+  /** 连续追问用；空串 = 尚未创建会话（空白启动界面）。 */
   conversationId: string
+  /** 是否处于“新建对话”的空白启动界面；此时不创建也不加载任何会话。 */
+  composing: boolean
+  /** 启动界面当前选中的项目；null = 不在项目中工作。 */
+  composeProjectId: number | null
+  /** 首次发送后等待后端确认的临时会话 ID；确认前不写进地址栏。 */
+  pendingConversationId: string | null
+  /** 进入空白启动界面；不调用任何创建会话接口。 */
+  startCompose: (pid: number | null, options?: { preserveDraft?: boolean; fresh?: boolean }) => void
+  /** 启动界面里切换项目（不打开/创建会话）。 */
+  setComposeProject: (pid: number | null) => void
   /** 当前流的中止器（"停止"按钮用）。 */
   _abortController: AbortController | null
 
@@ -118,6 +130,7 @@ export interface ChatStore {
    * 切到另一个项目：**按项目分别保存会话**，切回来时恢复该项目的对话。
    * 后端会话键是 `project_id:conversation_id`，所以前端也不能串台。
    */
+  activateProject: (projectId: number) => Promise<void>
   switchProject: (projectId: number) => Promise<void>
 }
 
@@ -160,8 +173,11 @@ export interface ProjectStore {
   retryIndexing: (id: number) => Promise<void>
 
   init: () => Promise<void>
+  focusProject: (id: number, options?: { activateConversation?: boolean }) => Promise<void>
   selectProject: (id: number) => Promise<void>
-  importProject: (rootPath: string, name?: string, ref?: string) => Promise<void>
+  /** 轻量轮询当前项目状态与版本；后台自动索引完成时刷新文件与版本。 */
+  refreshIndexState: () => Promise<void>
+  importProject: (rootPath: string, name?: string, ref?: string) => Promise<number | null>
   relocateProject: (id: number, rootPath: string) => Promise<boolean>
   /** 展开文件时按需拉它的符号（已拉过则直接返回）。 */
   loadSymbolsForPath: (path: string) => Promise<void>
@@ -180,6 +196,7 @@ export type RightPanel =
   | { mode: 'file'; path: string; lineno: number; version?: string; indexEpoch?: number; sourceKind?: 'workspace' | 'index'; contentSha?: string; versionMissing?: boolean }
 
 export interface WorkbenchStore {
+  workspaceKey: string | null
   tabs: Array<{ id: string; panel: RightPanel; title: string }>
   activeTab: string
   closedTabs: RightPanel[]

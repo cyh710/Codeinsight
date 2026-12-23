@@ -33,7 +33,7 @@ function ToolTimeline({ tools }: { tools: NonNullable<ChatMessage['tools']> }) {
             <AlertTriangle size={11} strokeWidth={1.8} className="shrink-0 text-danger" />
           )}
           <Wrench size={10} strokeWidth={1.8} className="shrink-0 text-slate-400" />
-          <span>{({ search_code: '索引定位', list_files: '浏览当前目录', search_files: '搜索当前文件', read_file: '读取源码', find_symbol: '定位函数', search_knowledge: '查找教材', read_knowledge: '读取教材', get_callers: '查找调用者', get_callees: '查找被调用者' } as Record<string, string>)[t.name] ?? '核对项目资料'}</span>
+          <span>{({ search_code: '索引定位', list_files: '浏览当前目录', search_files: '搜索当前文件', read_file: '读取源码', find_symbol: '定位函数', search_knowledge: '查找教材', read_knowledge: '读取教材', get_callers: '查找调用者', get_callees: '查找被调用者', propose_exploration: '整理探索方向', propose_execution: '准备执行计划' } as Record<string, string>)[t.name] ?? '核对项目资料'}</span>
           <details><summary className="cursor-pointer text-[10px]">细节</summary><span className="font-mono">{t.name}</span></details>
           <span className="truncate text-slate-400">{t.summary}</span>
         </div>
@@ -173,6 +173,7 @@ const MessageBubble = memo(function MessageBubble({ message, onOpenCitation: ori
           </nav>
         )}
         {message.streaming && message.tools && message.tools.length > 0 && <ToolTimeline tools={message.tools} />}
+        {message.execution && <ExecutionCard message={message} />}
         {settled && <div className="answer-footer">
           <details className="answer-details">
             <summary>来源与查阅过程</summary>
@@ -202,7 +203,6 @@ const MessageBubble = memo(function MessageBubble({ message, onOpenCitation: ori
           </details>
           <MessageActions message={message} />
         </div>}
-        {message.execution && <ExecutionCard message={message} />}
         {settled && message.incomplete && (
           // 未完成≠没找到（契约 §8.3 新增字段）：内容照常显示，追加提示条，
           // 不能和上面的 abstained 弃答卡合并成同一种提示。

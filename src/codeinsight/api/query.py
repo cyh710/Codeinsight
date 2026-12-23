@@ -279,6 +279,7 @@ async def query(body: QueryBody) -> dict[str, Any]:
         "reading_status": answer.reading_status,
         "knowledge_error": answer.knowledge_error,
         "exploration": answer.exploration,
+        "execution": answer.execution,
     }
 
 

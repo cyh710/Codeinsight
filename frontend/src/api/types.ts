@@ -942,3 +942,100 @@ export interface ExplorationState {
   stale?: boolean
   items?: Array<{ text: string; request_id: string; target?: ReadingContext | null }>
 }
+
+// ─── 模型设置 ─────────────────────────────────────────────────
+
+export type ModelProtocol = 'openai' | 'anthropic'
+
+/** 供应商下的一个模型型号。 */
+export interface ProviderModel {
+  id: string
+  name: string
+  model: string
+  active?: boolean
+}
+
+/** 一个供应商（协议/地址/密钥），可携带多个模型型号。 */
+export interface ModelProvider {
+  id: string
+  name: string
+  protocol: ModelProtocol
+  base_url: string
+  /** 后端只回是否已保存 Key，明文永不下发。 */
+  api_key_set: boolean
+  timeout_s: number
+  models: ProviderModel[]
+}
+
+export interface ActiveModel {
+  provider_id: string
+  model_id: string
+}
+
+export interface ModelSettings {
+  providers: ModelProvider[]
+  active: ActiveModel | null
+  active_source?: 'profile' | 'env' | 'none'
+  env_fallback: {
+    available: boolean
+    protocol: ModelProtocol
+    base_url: string
+    model: string
+  }
+}
+
+export interface ProviderModelInput {
+  id?: string
+  name?: string
+  model: string
+}
+
+export interface ProviderInput {
+  id?: string
+  name?: string
+  protocol: ModelProtocol
+  base_url: string
+  /** 省略或空串 = 沿用已保存 Key。 */
+  api_key?: string
+  clear_api_key?: boolean
+  timeout_s?: number
+  models: ProviderModelInput[]
+}
+
+export interface ModelSettingsRequest {
+  providers: ProviderInput[]
+  active: ActiveModel | null
+}
+
+export interface ModelTestRequest {
+  id?: string
+  protocol: ModelProtocol
+  base_url: string
+  model: string
+  api_key?: string
+  timeout_s?: number
+}
+
+export interface ModelTestResult {
+  ok: boolean
+  reply?: string
+  model_id?: string
+  elapsed_ms: number
+  error?: string
+}
+
+export interface ModelDiscoverRequest {
+  id?: string
+  protocol: ModelProtocol
+  base_url: string
+  api_key?: string
+  timeout_s?: number
+}
+
+export interface ModelDiscoverResult {
+  ok: boolean
+  models?: string[]
+  count?: number
+  elapsed_ms: number
+  error?: string
+}

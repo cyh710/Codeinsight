@@ -36,6 +36,8 @@ class ToolContext:
     project_id: int
     repo_root: str
     conversation_id: str = ""
+    question: str = ""
+    """用户原始问题；需要与请求上下文对齐的工具可读取。"""
     depth: int = 0
     """当前工具调用深度，用于限制递归（例如 get_callers 触发更多检索）。"""
 

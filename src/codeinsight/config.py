@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,6 +23,8 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_model: str = "deepseek-chat"
     llm_api_key: str = ""
+    llm_max_tokens: PositiveInt = 100000
+    """模型输出预算上限；默认 100000，避免人为小上限截断正常回答（可用 CI_LLM_MAX_TOKENS 调整）。"""
     llm_timeout_s: float = 120.0
 
     # ── 嵌入（源文档 §3.2「语义检索：Embedding + BM25」）──
@@ -33,6 +36,10 @@ class Settings(BaseSettings):
     # ── 切块（工程决定）────────────────────────────────────
     max_chunk_lines: int = 120
     """超大符号二次切分的行数上限。符号原子 ≠ 块原子。"""
+
+    # ── 索引自动刷新（轻量后台机制）────────────────────────
+    auto_index_interval_s: float = 15.0
+    """后台检查项目 commit 是否前进的间隔（秒）；0 关闭自动刷新。"""
 
     # ── 检索 ──────────────────────────────────────────────
     retrieval_top_k: int = 8

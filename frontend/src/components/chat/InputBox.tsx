@@ -11,7 +11,10 @@ import { workbenchStore } from '../../store/workbenchStore'
 
 export default function InputBox() {
   const streaming = useStore(chatStore, (s) => s.streaming)
-  const projectId = useStore(projectStore, (s) => s.currentProjectId)
+  const composing = useStore(chatStore, (s) => s.composing)
+  const composeProjectId = useStore(chatStore, (s) => s.composeProjectId)
+  const currentProjectId = useStore(projectStore, (s) => s.currentProjectId)
+  const projectId = composing ? composeProjectId : (currentProjectId ?? composeProjectId ?? null)
   const reading = useStore(workbenchStore, (s) => s.reading)
   const mode = useStore(workbenchStore, (s) => s.readingMode)
   const value = useStore(chatStore, (s) => s.draft)
@@ -53,7 +56,7 @@ export default function InputBox() {
           className="max-h-40 min-h-[24px] flex-1 resize-none bg-transparent text-sm leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
           placeholder={
             projectId === null
-              ? '先在左栏选择一个项目…'
+              ? composing ? '选择或创建项目后开始对话…' : '先在左栏选择一个项目…'
               : reading?.selection ? '这段内容，你想了解什么？' : reading ? '针对当前材料继续问…' : '问代码，或探索一个概念…'
           }
           value={value}

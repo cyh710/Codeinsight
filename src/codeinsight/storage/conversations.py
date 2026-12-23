@@ -139,6 +139,21 @@ class ConversationRepository:
         self.conn.commit()
         return self.get(project_id, cid)
 
+    def delete(self, project_id: int, cid: str) -> None:
+        """删除会话及其全部回合；运行中的会话必须先停止/中断。"""
+        self.get(project_id, cid)
+        running = self.conn.execute(
+            "SELECT 1 FROM conversation_turn WHERE project_id=? AND conversation_id=? "
+            "AND status='running' LIMIT 1",
+            (project_id, cid),
+        ).fetchone()
+        if running is not None:
+            raise ValueError("running")
+        self.conn.execute(
+            "DELETE FROM conversation WHERE project_id=? AND id=?", (project_id, cid)
+        )
+        self.conn.commit()
+
     def turn(self, project_id: int, cid: str, request_id: str) -> dict[str, Any] | None:
         """精确读取幂等请求；不存在返回 None，不猜测其他会话。"""
         row = self.conn.execute(
@@ -354,7 +369,9 @@ class PersistentConversationStore:
                 or v.get("head_commit", answer.get("source_head_commit")) != current[0]
             )
             return (
-                "[历史解释来自旧索引，只作对话来路，当前代码须重新取证]\n" if stale else ""
+                "[上一轮解释基于旧索引，这里只作对话背景；当前代码实现以本回合重新取证为准]\n"
+                if stale
+                else ""
             ) + answer.get("text", "")
 
         return [
@@ -381,7 +398,8 @@ class PersistentConversationStore:
             "stale": state.get("stale", False),
         }
         prefix = (
-            "服务端探索脉络：以下仅为本会话已展示内容，不代表用户掌握；旧版本不得当作当前事实。\n"
+            "服务端探索脉络：以下是本会话已经展示过的探索线索，只作背景参考，不代表用户掌握；"
+            "旧版本内容以当前项目证据为准。\n"
         )
         while payload["items"] and len((prefix + encode(payload)).encode()) > 4096:
             payload["items"].pop(0)

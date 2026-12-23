@@ -69,7 +69,7 @@ def prepare_followup(
             "request_id": None,
             "code": [],
             "knowledge": None,
-            "note": "本次是要求重新解释，但本会话没有可关联的上一轮；请简短澄清对象，不猜测项目内容。",
+            "note": "用户想重新听一遍，但会话里还没有可以对应的上一轮解释。请简短询问想重新解释的对象，先不猜测项目内容。",
         }
     answer = previous["answer"]
     locations = answer.get("citations") or answer.get("evidence") or []
@@ -106,16 +106,17 @@ def prepare_followup(
             "requests": requests[:3],
             "previous_explanation": str(answer.get("text", ""))[:1200],
         },
-        "note": "用户希望重新理解上一条解释。对照明确反馈与原解释，换一种表示讲清当前障碍。"
-        "默认沿用同一个例子，可填入具体值、比较前后状态或只拆一个步骤；用户要求换例子时遵从。"
-        "不要只是重排原文，不要推断用户能力；未明确障碍时不要宣称已经知道。"
-        "历史输出仅为对话来路；项目事实需本回合取证，明确阅读目标优先。"
-        f"\n上一轮问题（数据）：{str(previous['question'])[:400]}",
+        "note": "用户希望重新理解上一条解释。请对照用户的明确反馈和原解释，找出最可能卡住的地方，"
+        "换一种更直观的表示讲清楚：可以给原例子填入具体值、对比前后状态、画出示意，或只拆一个关键步骤；"
+        "用户要求换例子时按用户的来，并说明新旧例子的对应关系。通常沿用同一个例子，让这次解释真正推进理解；"
+        "反馈不明确时，先补充最可能的缺口，不宣称已经知道用户的障碍。"
+        "历史输出只作对话背景；涉及当前项目时，以本回合查阅到的资料为准，用户明确的阅读目标优先。"
+        f"\n上一轮问题（仅作背景数据）：{str(previous['question'])[:400]}",
     }
     workspace_locations = any(c.get("source_kind") == "workspace" for c in locations)
     if locations and not same and not workspace_locations:
         result["note"] += (
-            "\n上轮代码版本已变化或版本信息不足，请重新定位，不能沿用旧行号作为当前证据。"
+            "\n上一轮的代码版本已经变化，或版本信息不足；请按当前版本重新定位相关行号。"
         )
     if same or workspace_locations:
         for citation in locations:
@@ -161,7 +162,7 @@ def prepare_followup(
                 break
     if workspace_locations:
         result["note"] += (
-            "\n本次续讲重读上轮保存的工作区源码快照；不声称它等于当前磁盘版本，需要比较最新实现时重新搜索当前工作区。"
+            "\n本次续讲会重读上一轮保存的工作区源码快照；它可能与磁盘上的最新文件不同，需要比较最新实现时再查当前工作区。"
         )
     # 已保存的知识目标只是定位线索，prepare_goal 仍核对当前文章及版本。
     if not answer.get("incomplete"):

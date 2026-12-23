@@ -41,6 +41,9 @@ class ToolServices:
     learning: Any = None
     """B 线的教材桥（`LearningBridge`）。有它就多注册两个知识工具。"""
 
+    execution_available: bool = False
+    """执行器可用（配置了执行器、命令可寻、项目是 git 仓库）时才注册执行计划工具。"""
+
     workspace_versions: dict[str, str] = field(default_factory=dict)
     """每个请求首次读到的文件版本；不同会话不共享。"""
 
@@ -85,7 +88,8 @@ class BaseTool:
                 citation.setdefault("index_epoch", state[0] if state else 0)
                 citation.setdefault("head_commit", state[1] if state else None)
             content = (
-                "以下来自索引快照，仅供定位；解释当前实现前请用read_file核对工作区。\n" + content
+                "以下来自索引快照，可用于定位；解释当前实现时以 read_file 读取的工作区内容为准。\n"
+                + content
             )
         if data and not error:
             from codeinsight.agent.source_scope import CURRENT_SCOPE
@@ -180,6 +184,7 @@ def build_tools(services: ToolServices) -> ToolRegistry:
         ReadFileTool,
         SearchCodeTool,
     )
+    from codeinsight.agent.tools_execution import ProposeExecutionTool
     from codeinsight.agent.tools_exploration import ProposeExplorationTool
     from codeinsight.agent.tools_knowledge import (
         ExplainConceptTool,
@@ -210,6 +215,8 @@ def build_tools(services: ToolServices) -> ToolRegistry:
         GetModuleOverviewTool(services),
         ProposeExplorationTool(services),
     ]
+    if services.execution_available:
+        tools.append(ProposeExecutionTool(services))
     if services.learning is not None:
         # 教材工具与项目工具分开：它们返回的是教学资料，`data` 里**没有**
         # citations——教材命中不能变成项目事实（见 answer_policy）。

@@ -143,13 +143,13 @@ export default function RightPanel() {
         onScroll={onScroll}
         className="min-h-0 flex-1 overflow-y-auto px-4 py-4"
       >
-        <div key={key} className="wb-material-enter">
+        <div key={`${state.workspaceKey ?? ''}:${key}`} className="wb-material-enter">
           {panel.mode === 'evidence' && <EvidenceList messageId={panel.messageId} />}
           {panel.mode === 'symbol' && (
-            <SymbolDetailCard qualname={panel.qualname} focusLine={panel.lineno} version={panel.version} />
+            <SymbolDetailCard projectId={projectId ?? undefined} qualname={panel.qualname} focusLine={panel.lineno} version={panel.version} />
           )}
           {panel.mode === 'concept' && <ConceptCard key={`${projectId}:${panel.conceptId}`} conceptId={panel.conceptId} />}
-          {panel.mode === 'knowledge-tree' && <KnowledgeDirectory />}
+          {panel.mode === 'knowledge-tree' && <KnowledgeDirectory key={`${state.workspaceKey ?? ''}:knowledge-tree`} />}
           {panel.mode === 'knowledge' && <KnowledgeArticle target={panel.target} />}
           {panel.mode === 'exploration' && <ContextReading {...panel} />}
           {panel.mode === 'file' && <FilePanel path={panel.path} lineno={panel.lineno} version={panel.version} indexEpoch={panel.indexEpoch} sourceKind={panel.sourceKind} contentSha={panel.contentSha} versionMissing={panel.versionMissing} />}
