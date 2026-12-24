@@ -225,6 +225,13 @@ class ConversationRepository:
         elif kind == "delta":
             answer["text"] = answer.get("text", "") + data["text"]
             answer["raw_text"] = answer.get("raw_text", "") + data["text"]
+        elif kind == "commentary":
+            chunk = str(data.get("text") or "")
+            if chunk:
+                text = str(answer.get("text") or "")
+                if text.endswith(chunk):
+                    answer["text"] = text[: -len(chunk)]
+                answer.setdefault("commentary", []).append(chunk)
         elif kind == "answer":
             answer.update(data)
         elif kind == "error":

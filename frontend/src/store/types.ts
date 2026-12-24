@@ -65,6 +65,8 @@ export interface ChatMessage {
   abstentionReason?: string
   /** 本轮的工具时间线（边流边长）。 */
   tools?: ToolTimelineItem[]
+  /** 工具调用轮的过渡说明，与正式正文分开展示。 */
+  commentary?: string[]
   /** 本轮积累的证据（边流边长，右栏实时渲染）。 */
   evidence?: PanelEvidence[]
   knowledgeSources?: KnowledgeHit[]

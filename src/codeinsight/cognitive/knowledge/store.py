@@ -406,6 +406,37 @@ def _fts_query(tokens: Iterable[str]) -> str:
     return " OR ".join(f'"{token}"' for token in unique)
 
 
+_SEMANTIC_MIN = 0.42
+_VALID_SCOPES = {"all", "project", "global"}
+
+
+def _norm_text(value: str) -> str:
+    return re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]+", "", value or "").casefold()
+
+
+def _scope_filter(
+    *, kinds: Sequence[str] | None, project_id: int | None, scope: str
+) -> tuple[str, list[Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if kinds:
+        clauses.append("i.kind IN (" + ",".join("?" for _ in kinds) + ")")
+        params.extend(kinds)
+    scope = scope if scope in _VALID_SCOPES else "all"
+    if scope == "project":
+        if project_id is None:
+            clauses.append("1=0")
+        else:
+            clauses.append("i.project_id = ?")
+            params.append(project_id)
+    elif scope == "global":
+        clauses.append("i.project_id IS NULL")
+    elif project_id is not None:
+        clauses.append("(i.project_id IS NULL OR i.project_id = ?)")
+        params.append(project_id)
+    return ((" AND " + " AND ".join(clauses)) if clauses else ""), params
+
+
 def search_db(
     conn: sqlite3.Connection,
     query: str,
@@ -415,123 +446,242 @@ def search_db(
     kinds: Sequence[str] | None = None,
     project_id: int | None = None,
     mode: str = "discover",
+    scope: str = "all",
 ) -> list[dict[str, Any]]:
-    """统一知识库 FTS + 可选向量混合检索；返回章节级命中。"""
+    """统一知识库 FTS + 精确术语/标题 + 可选向量混合检索；返回章节级去重命中。"""
     if not query.strip():
         return []
     tokens = split_identifiers(query.strip())
+    q_norm = _norm_text(query)
+    q_tokens = [t for t in dict.fromkeys(t.lower() for t in tokens) if len(t) >= 2][:16]
     fts = _fts_query(tokens)
-    kind_filter = ""
-    kind_params: list[Any] = []
-    if kinds:
-        kind_filter = " AND i.kind IN (" + ",".join("?" for _ in kinds) + ")"
-        kind_params = list(kinds)
+    kind_filter, kind_params = _scope_filter(kinds=kinds, project_id=project_id, scope=scope)
+
+    select_cols = (
+        "c.id AS chunk_id, c.item_id, c.section_id, c.title AS section_title, c.content, "
+        "i.kind, i.title, i.summary, i.source_type, i.source_url, i.project_id, i.metadata_json, "
+        "i.sources_json, i.body"
+    )
+    entries: dict[int, dict[str, Any]] = {}
+
+    def consider(row: sqlite3.Row, *, keyword: bool) -> None:
+        chunk_id = int(row["chunk_id"])
+        item = entries.get(chunk_id)
+        if item is None:
+            item = {
+                "row": row,
+                "keyword": False,
+                "title": False,
+                "semantic": None,
+                "bm25_rank": None,
+                "dense_rank": None,
+            }
+            entries[chunk_id] = item
+        if keyword:
+            item["keyword"] = True
+        title_norm = _norm_text(str(row["title"]))
+        section_norm = _norm_text(str(row["section_title"] or ""))
+        if q_norm and (
+            q_norm == title_norm
+            or q_norm in title_norm
+            or q_norm == section_norm
+            or q_norm in section_norm
+        ):
+            item["title"] = True
+        if q_tokens and any(t in title_norm or t in section_norm for t in q_tokens):
+            item["title"] = True
+
     bm25_rows: list[sqlite3.Row] = []
     if fts:
         try:
             bm25_rows = conn.execute(
-                "SELECT c.id AS chunk_id, c.item_id, c.section_id, c.title AS section_title, c.content, "
-                "i.kind, i.title, i.summary, i.source_type, i.source_url, i.project_id, i.metadata_json, "
-                "i.sources_json, i.body, bm25(knowledge_fts) AS bm25_rank "
+                f"SELECT {select_cols}, bm25(knowledge_fts) AS bm25_rank "
                 "FROM knowledge_fts JOIN knowledge_chunk c ON c.id = knowledge_fts.rowid "
                 "JOIN knowledge_item i ON i.id = c.item_id "
-                f"WHERE knowledge_fts MATCH ?{kind_filter} ORDER BY bm25_rank LIMIT ?",
-                (fts, *kind_params, max(limit * 4, 20)),
+                f"WHERE knowledge_fts MATCH ?{kind_filter} ORDER BY bm25(knowledge_fts) LIMIT ?",
+                (fts, *kind_params, max(limit * 4, 24)),
             ).fetchall()
         except sqlite3.Error:
             bm25_rows = []
     if not bm25_rows:
         like = f"%{query.strip()}%"
         bm25_rows = conn.execute(
-            "SELECT c.id AS chunk_id, c.item_id, c.section_id, c.title AS section_title, c.content, "
-            "i.kind, i.title, i.summary, i.source_type, i.source_url, i.project_id, i.metadata_json, "
-            "i.sources_json, i.body, 0.0 AS bm25_rank "
+            f"SELECT {select_cols}, 0.0 AS bm25_rank "
             "FROM knowledge_chunk c JOIN knowledge_item i ON i.id = c.item_id "
             f"WHERE (c.content LIKE ? OR i.title LIKE ? OR i.summary LIKE ?){kind_filter} LIMIT ?",
-            (like, like, like, *kind_params, max(limit * 4, 20)),
+            (like, like, like, *kind_params, max(limit * 4, 24)),
         ).fetchall()
+    for row in bm25_rows:
+        consider(row, keyword=True)
 
-    scores: dict[int, float] = {}
-    rows_by_chunk: dict[int, sqlite3.Row] = {}
-    for rank, row in enumerate(bm25_rows, 1):
-        key = int(row["chunk_id"])
-        rows_by_chunk[key] = row
-        scores[key] = scores.get(key, 0.0) + 1.0 / (60 + rank)
+    # 精确术语/标题匹配单独补入，避免标题精确命中被分词或向量结果淹没。
+    if q_norm:
+        like = f"%{query.strip()}%"
+        try:
+            title_rows = conn.execute(
+                f"SELECT {select_cols} FROM knowledge_chunk c JOIN knowledge_item i ON i.id = c.item_id "
+                f"WHERE (i.title LIKE ? OR i.summary LIKE ? OR i.title = ?){kind_filter} LIMIT ?",
+                (like, like, query.strip(), *kind_params, max(limit, 8)),
+            ).fetchall()
+        except sqlite3.Error:
+            title_rows = []
+        for row in title_rows:
+            consider(row, keyword=False)
+        # 同一 item 只在最高分章节保留标题信号，避免标题命中铺满多个章节。
+        title_items = {int(row["item_id"]) for row in title_rows}
+        for item in entries.values():
+            if int(item["row"]["item_id"]) in title_items and item["title"]:
+                item["title"] = True
 
+    dense_scores: dict[int, float] = {}
+    dense_rows: dict[int, sqlite3.Row] = {}
     if embedder is not None and getattr(embedder, "enabled", False):
         try:
             query_vec = embedder.encode([query])
             if query_vec:
                 q = np.asarray(query_vec[0], dtype=np.float32)
-                q_norm = np.linalg.norm(q)
-                if q_norm > 0:
-                    q = q / q_norm
+                q_norm_val = np.linalg.norm(q)
+                if q_norm_val > 0:
+                    q = q / q_norm_val
                 vector_rows = conn.execute(
-                    "SELECT e.chunk_id, e.vec, c.item_id, c.section_id, c.title AS section_title, c.content, "
-                    "i.kind, i.title, i.summary, i.source_type, i.source_url, i.project_id, i.metadata_json, "
-                    "i.sources_json, i.body "
+                    f"SELECT {select_cols}, e.vec "
                     "FROM knowledge_embedding e JOIN knowledge_chunk c ON c.id = e.chunk_id "
                     "JOIN knowledge_item i ON i.id = c.item_id "
                     f"WHERE e.model_id = ?{kind_filter}",
                     (embedder.model_id, *kind_params),
                 ).fetchall()
-                dense: list[tuple[float, sqlite3.Row]] = []
                 for row in vector_rows:
                     vec = np.frombuffer(row["vec"], dtype="<f4")
                     if vec.shape != q.shape:
                         continue
                     score = float(vec @ q)
-                    dense.append((score, row))
-                dense.sort(key=lambda pair: -pair[0])
-                for rank, (_, row) in enumerate(dense[: max(limit * 4, 20)], 1):
-                    key = int(row["chunk_id"])
-                    rows_by_chunk.setdefault(key, row)
-                    scores[key] = scores.get(key, 0.0) + 1.0 / (60 + rank)
-        except Exception:  # noqa: BLE001 —— 向量不可用时保持 FTS 结果
+                    cid = int(row["chunk_id"])
+                    if score > dense_scores.get(cid, -1.0):
+                        dense_scores[cid] = score
+                        dense_rows[cid] = row
+                dense_order = sorted(dense_scores, key=lambda cid: -dense_scores[cid])
+                for rank, cid in enumerate(dense_order[: max(limit * 4, 24)], 1):
+                    score = dense_scores[cid]
+                    if cid not in entries and score < _SEMANTIC_MIN:
+                        continue
+                    row = dense_rows[cid]
+                    item = entries.get(cid)
+                    if item is None:
+                        item = {
+                            "row": row,
+                            "keyword": False,
+                            "title": False,
+                            "semantic": None,
+                            "bm25_rank": None,
+                            "dense_rank": None,
+                        }
+                        entries[cid] = item
+                    item["semantic"] = max(score, item["semantic"] or -1.0)
+                    if score >= _SEMANTIC_MIN:
+                        item["dense_rank"] = rank
+        except Exception:  # noqa: BLE001 —— 向量不可用时保持关键词/标题结果
             pass
 
-    ordered = sorted(
-        scores,
-        key=lambda chunk_id: (
-            -(
-                scores[chunk_id]
-                + (
-                    0.02
-                    if project_id is not None
-                    and rows_by_chunk[chunk_id]["project_id"] == project_id
-                    else 0.0
-                )
-            ),
-            chunk_id,
-        ),
-    )[:limit]
+    # 语义信号补充到关键词命中（保留原始余弦值供模型判断，不当作置信度）。
+    for item in entries.values():
+        row = item["row"]
+        cid = int(row["chunk_id"])
+        if cid in dense_scores:
+            item["semantic"] = max(dense_scores[cid], item["semantic"] or -1.0)
+
+    # BM25 行原始排序编号
+    bm25_pos = {int(row["chunk_id"]): pos for pos, row in enumerate(bm25_rows, 1)}
+    for cid, item in entries.items():
+        item["bm25_rank"] = bm25_pos.get(cid)
+    ranked = []
+    for cid, item in entries.items():
+        if not (item["keyword"] or item["title"] or item["semantic"] is not None):
+            continue
+        if item["semantic"] is not None and item["semantic"] < _SEMANTIC_MIN and not (
+            item["keyword"] or item["title"]
+        ):
+            continue
+        score = 0.0
+        if item["bm25_rank"] is not None:
+            score += 1.0 / (60 + int(item["bm25_rank"]))
+        if item["dense_rank"] is not None:
+            score += 1.0 / (60 + int(item["dense_rank"]))
+        if item["title"]:
+            score += 0.03
+        if project_id is not None and item["row"]["project_id"] == project_id:
+            score += 0.01
+        ranked.append((score, cid))
+    ranked.sort(key=lambda pair: (-pair[0], pair[1]))
+
     results: list[dict[str, Any]] = []
-    for chunk_id in ordered:
-        row = rows_by_chunk[chunk_id]
-        pick = "content"
+    seen_sections: dict[tuple[int, str], dict[str, Any]] = {}
+    for score, cid in ranked:
+        item = entries[cid]
+        row = item["row"]
+        section_key = (int(row["item_id"]), str(row["section_id"]))
+        if section_key in seen_sections:
+            existing = seen_sections[section_key]
+            # 章节去重：合并另一块命中的信号，保留最高分块内容。
+            existing["relevance"]["keyword"] |= bool(item["keyword"])
+            existing["relevance"]["title"] |= bool(item["title"])
+            if item["semantic"] is not None:
+                prev = existing["relevance"]["semantic"]
+                existing["relevance"]["semantic"] = round(
+                    max(float(prev or 0.0), float(item["semantic"])), 4
+                )
+            matched = existing["relevance"]["matched_by"]
+            for label, on in (
+                ("title", item["title"]),
+                ("keyword", item["keyword"]),
+                ("semantic", item["semantic"] is not None),
+            ):
+                if on and label not in matched:
+                    matched.append(label)
+            continue
+        if len(results) >= limit:
+            break
+        semantic_value = round(float(item["semantic"]), 4) if item["semantic"] is not None else None
+        matched_by = [
+            label
+            for label, on in (
+                ("title", bool(item["title"])),
+                ("keyword", bool(item["keyword"])),
+                ("semantic", semantic_value is not None),
+            )
+            if on
+        ]
         item_public = public_id(str(row["kind"]), int(row["item_id"]))
         metadata = _loads(row["metadata_json"], {})
-        results.append(
-            {
-                "chunk_id": chunk_id,
-                "item_id": int(row["item_id"]),
-                "kind": "textbook" if row["kind"] == "textbook" else str(row["kind"]),
-                "source_type": str(row["source_type"] or ""),
-                "source_url": str(row["source_url"] or ""),
-                "project_id": row["project_id"],
-                "public_id": item_public,
-                "topic_id": item_public,
-                "title": str(row["title"]),
-                "summary": str(row["summary"] or ""),
-                "section_id": str(row["section_id"]),
-                "section_title": str(row["section_title"] or ""),
-                "href": f"/learn/{item_public}#{row['section_id']}",
-                "snippet": plain_snippet(str(row[pick])),
-                "content": str(row["content"]) if mode == "read" else "",
-                "metadata": metadata,
-                "score": round(scores[chunk_id], 6),
-            }
-        )
+        relevance = {
+            "matched_by": matched_by,
+            "title": bool(item["title"]),
+            "keyword": bool(item["keyword"]),
+            "semantic": semantic_value,
+            "project_match": bool(project_id is not None and row["project_id"] == project_id),
+        }
+        record = {
+            "chunk_id": cid,
+            "item_id": int(row["item_id"]),
+            "kind": str(row["kind"]),
+            "source_type": str(row["source_type"] or ""),
+            "source_url": str(row["source_url"] or ""),
+            "project_id": row["project_id"],
+            "public_id": item_public,
+            "topic_id": item_public,
+            "title": str(row["title"]),
+            "summary": str(row["summary"] or ""),
+            "section_id": str(row["section_id"]),
+            "section_title": str(row["section_title"] or ""),
+            "href": f"/learn/{item_public}#{row['section_id']}",
+            "snippet": plain_snippet(str(row["content"])),
+            "content": str(row["content"]) if mode == "read" else "",
+            "metadata": metadata,
+            "score": round(score, 6),
+            "relevance": relevance,
+            "matched_by": matched_by,
+        }
+        seen_sections[section_key] = record
+        results.append(record)
     return results
 
 

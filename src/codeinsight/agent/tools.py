@@ -240,4 +240,8 @@ def build_tools(services: ToolServices) -> ToolRegistry:
         from codeinsight.agent.tools_web import ReadWebpageTool, WebSearchTool
 
         tools.extend([WebSearchTool(services), ReadWebpageTool(services)])
+    if services.conn is not None:
+        from codeinsight.agent.tools_memory import build_memory_tools
+
+        tools.extend(build_memory_tools(services))
     return ToolRegistry(tools)

@@ -645,6 +645,11 @@ export interface SseDeltaEvent {
   text: string
 }
 
+/** 工具调用轮的过渡说明：从正式正文移出，作为可回看的查阅说明。 */
+export interface SseCommentaryEvent {
+  text: string
+}
+
 export interface SseToolEvent {
   name: string
   status: ToolStatus
@@ -699,6 +704,7 @@ export interface SseDoneEvent {
 export type SseEventName =
   | 'meta'
   | 'delta'
+  | 'commentary'
   | 'tool'
   | 'evidence'
   | 'answer'
@@ -709,6 +715,7 @@ export type SseEventName =
 export interface SseEventMap {
   meta: SseMetaEvent
   delta: SseDeltaEvent
+  commentary: SseCommentaryEvent
   tool: SseToolEvent
   evidence: SseEvidenceEvent
   answer: SseAnswerEvent
@@ -967,6 +974,7 @@ export interface ExecutionMetadata {
 }
 
 export interface KnowledgeAnswerMetadata {
+  commentary?: string[]
   exploration?: ExplorationResult | null
   knowledge_sources?: KnowledgeHit[]
   learning_entries?: LearningTarget[]

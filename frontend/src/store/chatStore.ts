@@ -37,6 +37,12 @@ export function applySseEvent(
       return messages
     case 'delta':
       return patch((m) => ({ ...m, text: m.text + event.data.text }))
+    case 'commentary':
+      return patch((m) => {
+        const chunk = event.data.text
+        const text = chunk && m.text.endsWith(chunk) ? m.text.slice(0, -chunk.length) : m.text
+        return { ...m, text, commentary: chunk ? [...(m.commentary ?? []), chunk] : m.commentary }
+      })
     case 'tool': {
       const item: ToolTimelineItem = {
         name: event.data.name,
@@ -101,6 +107,7 @@ export function applySseEvent(
         responseKind: event.data.response_kind,
         evidenceReview: event.data.evidence_review,
         execution: event.data.execution ?? null,
+        commentary: event.data.commentary ?? m.commentary ?? [],
       }))
     case 'error':
       // 只记录，不中断：契约保证 done 仍会来，由 done 统一收尾。
@@ -126,7 +133,7 @@ export function turnMessages(turn: ConversationTurn): ChatMessage[] {
     readingContext: turn.reading_context, error: turn.answer.error,
     tools: turn.answer.tools, evidence: turn.answer.evidence?.map(item => ({ ...item, concepts: item.concepts ?? item.concept_ids ?? [], lanes: item.lanes ?? [] })) }
   const event = { event: 'answer' as const, data: { facts: [], inferences: [], citations: [],
-    abstained: false, reason: '', incomplete: false, ...turn.answer, evidence: undefined } }
+    abstained: false, reason: '', incomplete: false, commentary: turn.answer.commentary, ...turn.answer, evidence: undefined } }
   return [user, ...applySseEvent([message], message.id, event)]
 }
 interface Client {

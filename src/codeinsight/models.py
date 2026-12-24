@@ -195,7 +195,12 @@ class Answer:
     web_sources: list[dict[str, Any]] = field(default_factory=list)
     """本回合联网搜索/读页返回的外部来源；与项目代码引用分开放。"""
     knowledge_links: list[dict[str, Any]] = field(default_factory=list)
-    """按当前问题语义关联到的知识库资料（阅读入口，不是回答证据）。"""
+    """保留字段：不再自动推荐；资料关联由主模型通过知识工具自主发起。"""
+    commentary: list[str] = field(default_factory=list)
+    """工具调用轮中模型输出的过渡说明；保留用于回看，不混入正式回答正文。"""
+    followup_intent: str = ""
+    """续讲意图线索（visualize/example/clarify/detail/rephrase），不限制主模型判断。"""
+    followup_topic: str = ""
     reading_status: str = "none"
     knowledge_error: str | None = None
     exploration: dict[str, Any] | None = None

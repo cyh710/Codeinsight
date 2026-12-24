@@ -247,7 +247,9 @@ class BrowserProvider:
             return
         if "__fixture_review_code__" in original_question or original_question == "听不懂":
             read = any(m["role"] == "tool" for m in recent)
-            if not read and "__fixture_review_code__" in original_question:
+            if not read and (
+                "__fixture_review_code__" in original_question or original_question == "听不懂"
+            ):
                 yield StreamChunk(
                     tool_calls=[
                         ToolCall(

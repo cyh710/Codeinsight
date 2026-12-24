@@ -201,7 +201,7 @@ async def _run_persisted(session, body, cid, rid, emit=None):
                 if body.reading_context is not None
                 else {}
             ),
-            dev_mode=bool(getattr(body, "dev_mode", False)),
+            **({"dev_mode": True} if getattr(body, "dev_mode", False) else {}),
             emit=persist,
         )
         if answer.error is None:
@@ -216,6 +216,8 @@ async def _run_persisted(session, body, cid, rid, emit=None):
                     question=body.question,
                     answer=answer,
                     embedder=embedder,
+                    conversation_id=cid,
+                    reading_context=body.reading_context,
                 )
             except Exception:  # noqa: BLE001 —— 认知记录失败不能影响问答返回
                 pass
@@ -302,6 +304,7 @@ async def query(body: QueryBody) -> dict[str, Any]:
         "knowledge_links": answer.knowledge_links,
         "reading_status": answer.reading_status,
         "knowledge_error": answer.knowledge_error,
+        "commentary": answer.commentary,
         "exploration": answer.exploration,
         "execution": answer.execution,
     }

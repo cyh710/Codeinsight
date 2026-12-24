@@ -215,3 +215,43 @@ it('输入区联网开关写入 QueryRequest，关闭后本次不启用联网工
   expect(spy.mock.calls[0][0].web_enabled).toBe(false)
   spy.mockRestore()
 })
+
+it('工具轮过渡正文通过 commentary 事件移出正式回答并由答案事件保留', () => {
+  const start: ChatMessage[] = [
+    { id: 'a', role: 'assistant', timestamp: '', text: '', streaming: true },
+  ]
+  const delta = applySseEvent(start, 'a', { event: 'delta', data: { text: '我先看下实现。' } })
+  expect(delta[0].text).toBe('我先看下实现。')
+  const moved = applySseEvent(delta, 'a', { event: 'commentary', data: { text: '我先看下实现。' } })
+  expect(moved[0].text).toBe('')
+  expect(moved[0].commentary).toEqual(['我先看下实现。'])
+  const final = applySseEvent(moved, 'a', {
+    event: 'delta',
+    data: { text: '正式回答：实现位于 save。' },
+  })
+  expect(final[0].text).toBe('正式回答：实现位于 save。')
+  const answered = applySseEvent(final, 'a', {
+    event: 'answer',
+    data: {
+      text: '正式回答：实现位于 save。',
+      facts: [],
+      inferences: [],
+      citations: [],
+      abstained: false,
+      reason: '',
+      incomplete: false,
+      commentary: ['我先看下实现。'],
+    },
+  })
+  expect(answered[0].text).toBe('正式回答：实现位于 save。')
+  expect(answered[0].commentary).toEqual(['我先看下实现。'])
+  const settled = applySseEvent(answered, 'a', {
+    event: 'done',
+    data: { abstained: false, reason: '' },
+  })
+  const html = renderToStaticMarkup(
+    createElement(MessageBubble, { message: settled[0], onOpenCitation: () => {} }),
+  )
+  expect(html).toContain('查阅说明')
+  expect(html).toContain('我先看下实现。')
+})

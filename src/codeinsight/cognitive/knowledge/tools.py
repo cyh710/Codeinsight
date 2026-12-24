@@ -20,8 +20,8 @@ class SearchKnowledgeTool:
     name = "search_knowledge"
     description = (
         "在统一知识库（基础教材、项目专题、参考资料）中按语义/关键词发现相关资料。"
-        "只返回标题、摘要、章节、阅读入口与 topic_id，不返回完整正文；"
-        "需要具体内容时再用 read_knowledge_topic 按 topic_id/section_id 读取。"
+        "只返回标题、摘要、章节、阅读入口、topic_id 与相关性线索，不返回完整正文；"
+        "需要具体内容或用户指定资料时再用 read_knowledge_topic 读取。"
         "资料内容不是项目代码证据，不能证明当前项目采用了某项技术。"
     )
     parameters = {
@@ -29,6 +29,11 @@ class SearchKnowledgeTool:
         "properties": {
             "query": {"type": "string", "description": "知识主题、术语或问题，如 手眼标定 或 SQL 是什么"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+            "scope": {
+                "type": "string",
+                "enum": ["all", "project", "global"],
+                "description": "可选范围：all=全局+当前项目（默认），project=仅当前项目资料，global=仅全局资料",
+            },
         },
         "required": ["query"],
     }
@@ -41,13 +46,20 @@ class SearchKnowledgeTool:
     async def run(self, arguments: Mapping[str, Any], ctx: ToolContext) -> ToolResult:
         query = arguments.get("query")
         limit = arguments.get("limit", 5)
+        scope = arguments.get("scope", "all")
         if not isinstance(query, str) or not query.strip():
             return ToolResult("请提供需要查询的知识主题或问题。", error="bad_request")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
             return ToolResult("limit 必须为 1 到 10 的整数。", error="bad_request")
+        if scope not in {"all", "project", "global"}:
+            return ToolResult("scope 只能是 all、project 或 global。", error="bad_request")
         try:
             result = self.hub.search(
-                query.strip(), limit=limit, project_id=ctx.project_id, mode="discover"
+                query.strip(),
+                limit=limit,
+                project_id=ctx.project_id,
+                mode="discover",
+                scope=str(scope),
             )
         except Exception:  # noqa: BLE001 —— 检索失败可解释降级
             return ToolResult(
@@ -60,17 +72,27 @@ class SearchKnowledgeTool:
                 "知识库里没有匹配的资料；可以直接用通用知识解释，或联网检索后继续。",
                 data={"items": [], "total": 0, "version": result.get("version", "")},
             )
-        lines = ["知识库发现结果（只有标题、摘要与阅读入口；需要正文请调用 read_knowledge_topic）："]
+        lines = ["知识库候选（发现阶段；需要正文时再调用 read_knowledge_topic）："]
         public_items = []
         for hit in items:
             target = hit.get("target") or {}
             label = _KIND_LABELS.get(str(hit.get("kind") or "textbook"), "资料")
+            relevance = hit.get("relevance") or {}
+            signals = []
+            if relevance.get("title"):
+                signals.append("标题")
+            if relevance.get("keyword"):
+                signals.append("关键词")
+            if relevance.get("semantic") is not None:
+                signals.append(f"语义 {relevance.get('semantic')}")
+            matched = "、".join(signals or relevance.get("matched_by") or [])
             lines.append(
                 f"- [{label}] {target.get('title') or ''}"
                 + (f" — 章节：{target.get('section_title')}" if target.get("section_title") else "")
                 + f"\n  阅读入口：{target.get('href') or ''}；topic_id={target.get('topic_id')}"
                 + (f"；section_id={target.get('section_id')}" if target.get("section_id") else "")
                 + f"；version={target.get('version') or ''}"
+                + (f"；相关性：{matched}" if matched else "")
                 + f"\n  摘要：{hit.get('summary') or hit.get('snippet') or ''}"
             )
             public_items.append(
@@ -85,6 +107,7 @@ class SearchKnowledgeTool:
                     "source_type": hit.get("source_type"),
                     "source_url": hit.get("source_url"),
                     "summary": hit.get("summary") or hit.get("snippet") or "",
+                    "relevance": relevance,
                 }
             )
         content = "\n".join(lines)
@@ -179,32 +202,179 @@ class ReadKnowledgeTopicTool:
         )
 
 
+def _source_key(source: Mapping[str, Any]) -> tuple[str, str, str]:
+    return (
+        str(source.get("url") or "").strip().rstrip("/").lower(),
+        str(source.get("path") or "").strip(),
+        str(source.get("title") or "").strip().lower(),
+    )
+
+
+def _prepare_topic_sources(
+    raw_sources: Any, observed: Mapping[str, Any] | None
+) -> tuple[list[dict[str, Any]], int, int]:
+    """校验模型列出的来源对应本回合实际查阅记录，并补入实际查阅过的来源。"""
+    keys = (
+        "title",
+        "url",
+        "author",
+        "license",
+        "version",
+        "path",
+        "kind",
+        "topic_id",
+        "retrieved_at",
+    )
+    raw_list: list[dict[str, Any]] = []
+    if isinstance(raw_sources, list):
+        for raw in raw_sources[:20]:
+            if not isinstance(raw, Mapping):
+                continue
+            source = {
+                key: str(raw.get(key) or "").strip()
+                for key in keys
+                if raw.get(key) not in (None, "")
+            }
+            if source.get("title") or source.get("url") or source.get("path"):
+                raw_list.append(source)
+    if observed is None:
+        return raw_list, 0, 0
+    web_sources = [w for w in observed.get("web") or [] if isinstance(w, Mapping)]
+    knowledge_sources = [k for k in observed.get("knowledge") or [] if isinstance(k, Mapping)]
+    citations = [c for c in observed.get("citations") or [] if isinstance(c, Mapping)]
+    observed_urls: set[str] = {
+        str(w.get("url") or "").strip().rstrip("/").lower() for w in web_sources if w.get("url")
+    }
+    observed_titles: set[str] = {
+        str(w.get("title") or "").strip().lower() for w in web_sources if w.get("title")
+    }
+    knowledge_cards: list[dict[str, Any]] = []
+    for item in knowledge_sources:
+        target = item.get("target") if isinstance(item.get("target"), Mapping) else {}
+        title = str(target.get("title") or "").strip()
+        href = str(target.get("href") or "").strip()
+        topic_id = str(target.get("topic_id") or "").strip()
+        external_url = ""
+        for source in item.get("sources") or []:
+            if isinstance(source, Mapping) and source.get("url"):
+                external_url = str(source.get("url") or "").strip()
+                observed_urls.add(external_url.rstrip("/").lower())
+                break
+        if title:
+            observed_titles.add(title.lower())
+        if href:
+            observed_urls.add(href.rstrip("/").lower())
+        if title or href or topic_id:
+            knowledge_cards.append(
+                {
+                    "title": f"知识资料：{title or topic_id or href}",
+                    "url": external_url,
+                    "kind": "knowledge",
+                    "topic_id": topic_id,
+                    "path": "",
+                    "retrieved_at": "",
+                }
+            )
+    observed_paths = {
+        str(c.get("path") or "").strip() for c in citations if str(c.get("path") or "").strip()
+    }
+    accepted: list[dict[str, Any]] = []
+    dropped = 0
+    seen_keys: set[tuple[str, str, str]] = set()
+    for source in raw_list:
+        url = str(source.get("url") or "").strip()
+        path = str(source.get("path") or "").strip()
+        title = str(source.get("title") or "").strip()
+        ok = False
+        if url:
+            ok = url.rstrip("/").lower() in observed_urls
+        elif path:
+            ok = path in observed_paths
+        elif title:
+            ok = title.lower() in observed_titles
+        if not ok:
+            dropped += 1
+            continue
+        key = _source_key(source)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            accepted.append(source)
+    auto_added = 0
+
+    def add_auto(source: dict[str, Any]) -> None:
+        nonlocal auto_added
+        key = _source_key(source)
+        if key in seen_keys:
+            return
+        seen_keys.add(key)
+        accepted.append(source)
+        auto_added += 1
+
+    for web in web_sources:
+        url = str(web.get("url") or "").strip()
+        if not url:
+            continue
+        add_auto(
+            {
+                "title": str(web.get("title") or url).strip()[:240],
+                "url": url,
+                "kind": "web",
+            }
+        )
+    for card in knowledge_cards:
+        if card.get("title"):
+            add_auto(card)
+    for path in sorted(observed_paths)[:6]:
+        add_auto({"title": f"项目源码：{path}", "path": path, "kind": "code"})
+    return accepted[:20], dropped, auto_added
+
+
 class SaveKnowledgeTopicTool:
     name = "save_knowledge_topic"
     description = (
-        "把围绕当前项目/技术主题生成或扩写的系统化知识专题保存到知识库（项目专题）。"
+        "把用户明确要求生成、整理或保存的系统化知识专题保存到知识库（项目专题）。"
+        "普通技术讲解不要调用；如果发现内容值得系统整理，可以先建议用户创建专题，等用户确认或明确要求后再保存。"
         "正文使用 Markdown，可用二级标题 `## 标题` 分节，可包含公式、图表和 SVG/交互围栏块。"
-        "扩写已有专题时传 topic_id（如 topic-3），append=true 追加正文；"
-        "结合真实源码与外部资料时先核实内容，并在 sources 中列出实际来源。保存后返回 /learn/topic-N 阅读入口。"
+        "扩写/修改已有专题时传 topic_id：追加整篇内容用 append=true；"
+        "修改指定章节用 section_id（可带 section_title 改标题），section_append=true 表示在该章节内追加，"
+        "否则替换该章节；只传 section_title 可新增一节。已有专题会校验项目归属，不能跨项目修改。"
+        "sources 只填写本回合实际查阅过的源码/知识资料/网页来源；保存后返回 /learn/topic-N 阅读入口。"
     )
     parameters = {
         "type": "object",
         "properties": {
-            "title": {"type": "string", "description": "专题标题"},
-            "summary": {"type": "string", "description": "一句话摘要"},
-            "body": {"type": "string", "description": "Markdown 正文；用 ## 标题分节"},
+            "title": {"type": "string", "description": "专题标题（更新已有专题可省略）"},
+            "summary": {"type": "string", "description": "一句话摘要（更新已有专题可省略）"},
+            "body": {"type": "string", "description": "Markdown 正文；编辑指定章节时为该章节正文"},
             "topic_id": {"type": "string", "description": "可选：要更新的已有项目专题，如 topic-3"},
             "append": {"type": "boolean", "description": "是否追加到已有正文末尾，默认 false"},
+            "section_id": {
+                "type": "string",
+                "description": "可选：要修改/追加的已有章节稳定 ID，如 sec-2 或 svd；配合 topic_id 使用",
+            },
+            "section_title": {
+                "type": "string",
+                "description": "可选：章节标题；编辑已有章节时可改标题，或与 section_id 一起新增章节",
+            },
+            "section_append": {
+                "type": "boolean",
+                "description": "是否在指定章节原文末尾追加（默认 false，替换该章节内容）",
+            },
             "sources": {
                 "type": "array",
-                "description": "实际参考的来源列表（网页/文档/项目路径等）",
+                "description": "本回合实际参考的来源列表（网页/文档/项目路径等）",
                 "items": {
                     "type": "object",
-                    "properties": {"title": {"type": "string"}, "url": {"type": "string"}},
+                    "properties": {
+                        "title": {"type": "string"},
+                        "url": {"type": "string"},
+                        "path": {"type": "string"},
+                        "kind": {"type": "string"},
+                    },
                 },
             },
         },
-        "required": ["title", "summary", "body"],
+        "required": ["body"],
     }
     mutating = True
 
@@ -213,18 +383,19 @@ class SaveKnowledgeTopicTool:
         self.max_bytes = max(0, max_bytes)
 
     async def run(self, arguments: Mapping[str, Any], ctx: ToolContext) -> ToolResult:
-        title = arguments.get("title")
-        summary = arguments.get("summary")
+        raw_title = arguments.get("title")
+        raw_summary = arguments.get("summary", "")
         body = arguments.get("body")
-        if not isinstance(title, str) or not title.strip():
-            return ToolResult("专题标题 title 不能为空。", error="bad_request")
+        if raw_title is not None and not isinstance(raw_title, str):
+            return ToolResult("专题标题 title 必须为字符串。", error="bad_request")
         if not isinstance(body, str) or not body.strip():
             return ToolResult("专题正文 body 不能为空。", error="bad_request")
-        if summary is None:
-            summary = ""
-        if not isinstance(summary, str):
+        if raw_summary is None:
+            raw_summary = ""
+        if not isinstance(raw_summary, str):
             return ToolResult("summary 必须为字符串。", error="bad_request")
         item_id: int | None = None
+        existing = None
         topic_ref = arguments.get("topic_id")
         if topic_ref not in (None, ""):
             if not isinstance(topic_ref, str):
@@ -235,28 +406,42 @@ class SaveKnowledgeTopicTool:
                     "找不到这个项目专题；新建专题请不要传 topic_id。", error="topic_not_found"
                 )
             item_id = int(existing["id"])
+        title = (raw_title or "").strip()
+        if not title:
+            if existing is None:
+                return ToolResult("新建专题需要提供标题 title。", error="bad_request")
+            title = str(existing["title"])
+        summary = raw_summary.strip() or (str(existing.get("summary") or "") if existing else "")
         append = bool(arguments.get("append", False))
-        raw_sources = arguments.get("sources")
-        sources: list[dict[str, Any]] = []
-        if isinstance(raw_sources, list):
-            for raw in raw_sources[:20]:
-                if not isinstance(raw, Mapping):
-                    continue
-                source = {
-                    key: str(raw.get(key) or "").strip()
-                    for key in ("title", "url", "author", "license", "version")
-                    if raw.get(key)
-                }
-                if source.get("title") or source.get("url"):
-                    sources.append(source)
+        section_id = arguments.get("section_id")
+        section_title = arguments.get("section_title")
+        section_append = bool(arguments.get("section_append", False))
+        if section_id is not None and not isinstance(section_id, str):
+            return ToolResult("section_id 必须为字符串。", error="bad_request")
+        if section_title is not None and not isinstance(section_title, str):
+            return ToolResult("section_title 必须为字符串。", error="bad_request")
+        if (section_id or section_title or section_append) and existing is None:
+            return ToolResult(
+                "修改或新增章节需要配合已有的 topic_id 使用。", error="bad_request"
+            )
+        if section_append and not section_id:
+            return ToolResult("section_append 需要配合 section_id 使用。", error="bad_request")
+        sources, dropped, auto_added = _prepare_topic_sources(
+            arguments.get("sources"), getattr(ctx, "observed_sources", None)
+        )
         try:
             saved = self.hub.save_topic(
                 project_id=ctx.project_id,
-                title=title.strip()[:240],
-                summary=summary.strip()[:1000],
+                title=title[:240],
+                summary=summary[:1000],
                 body=body,
                 item_id=item_id,
                 append=append,
+                section_id=section_id.strip() if isinstance(section_id, str) and section_id.strip() else None,
+                section_title=section_title.strip()
+                if isinstance(section_title, str) and section_title.strip()
+                else None,
+                section_append=section_append,
                 sources=sources,
                 metadata={"generated_by": "agent"},
             )
@@ -271,8 +456,14 @@ class SaveKnowledgeTopicTool:
             f"阅读入口：/learn/{saved['public_id']}",
             f"topic_id：{saved['public_id']}；version：{saved.get('version', '')}",
             "章节：" + ("、".join(f"{s['title']}({s['id']})" for s in sections) or "正文"),
-            "请把 /learn/" + saved["public_id"] + " 链接告诉用户，便于在右侧阅读继续学习。",
         ]
+        if dropped:
+            lines.append(f"已忽略 {dropped} 条未在本回合实际查阅过的来源。")
+        if auto_added:
+            lines.append(f"已补充 {auto_added} 条本回合实际查阅过的来源。")
+        lines.append(
+            "请把 /learn/" + saved["public_id"] + " 链接告诉用户，便于在右侧阅读继续学习。"
+        )
         return ToolResult(
             "\n".join(lines),
             data={
@@ -284,6 +475,8 @@ class SaveKnowledgeTopicTool:
                     "href": f"/learn/{saved['public_id']}",
                     "sections": sections,
                 },
+                "sources": sources,
+                "ignored_sources": dropped,
                 "learning_entries": [
                     {
                         "topic_id": saved["public_id"],

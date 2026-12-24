@@ -87,6 +87,7 @@ def add_cognition(body: CognitionIn) -> dict[str, Any]:
     conn = open_knowledge_conn()
     try:
         _check_project(conn, body.project_id)
+        metadata = {"source": "user_manual", **(body.metadata or {})}
         try:
             record = cognition.upsert_record(
                 conn,
@@ -95,7 +96,7 @@ def add_cognition(body: CognitionIn) -> dict[str, Any]:
                 detail=body.detail,
                 key=body.key,
                 project_id=body.project_id,
-                metadata=body.metadata,
+                metadata=metadata,
                 weight=body.weight,
                 embedder=SiliconFlowEmbedder(),
             )
@@ -122,7 +123,12 @@ def update_cognition(record_id: int, body: CognitionUpdateIn) -> dict[str, Any]:
             raise bad_request("摘要不能为空。")
         detail = body.detail if body.detail is not None else existing["detail"]
         weight = body.weight if body.weight is not None else float(existing.get("weight") or 1.0)
-        metadata = {**existing.get("metadata", {}), **(body.metadata or {})}
+        metadata = {
+            **existing.get("metadata", {}),
+            **(body.metadata or {}),
+            "source": "user_manual",
+            "legacy_unverified": False,
+        }
         record = cognition.upsert_record(
             conn,
             category=category,

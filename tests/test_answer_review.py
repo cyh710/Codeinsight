@@ -48,11 +48,7 @@ class ReviewProvider:
         elif "核对入口" in question:
             text = "入口把值交给保存函数。 [app.py:2]"
         elif "听不懂" in question or "简单一点" in question:
-            text = (
-                "把它想成收件窗口：先收到值，再交给保存函数。 [app.py:2]"
-                if read
-                else "你希望我重新解释哪一段？也可以贴出刚才没明白的句子。"
-            )
+            text = "把它想成收件窗口：先收到值，再交给保存函数。"
         elif "混合引用" in question:
             if not read:
                 yield StreamChunk(tool_calls=[ToolCall("read", "read_file", {"path": "app.py"})])
@@ -164,9 +160,11 @@ def test_rephrase_rereads_real_sources_after_restart_and_isolates_conversation(r
         ).json()
         assert len(reviewed.calls) == before + 1
         assert answer["response_kind"] == "rephrase" and not answer["abstained"]
-        assert answer["tools_used"] == ["read_file"] and answer["citations"]
+        # 续讲不机械重读源码：由模型基于对话历史换一种表达；需要新的项目结论时再自行查阅。
+        assert answer["tools_used"] == [] and not answer["citations"]
         assert answer["evidence_review"]["followup_from"] == "source"
         assert "收件窗口" in answer["text"]
+        assert any("上一轮问题" in str(m.get("content")) for m in reviewed.calls[-1])
         turn = client.get(f"/projects/1/conversations/{cid}/turns/rephrase").json()
         assert turn["reading_context"] is None  # 内部取证不改变客户端提问关联。
         other = client.post("/projects/1/conversations").json()["id"]
@@ -187,17 +185,18 @@ def test_rephrase_does_not_rebind_old_index_or_unavailable_source(reviewed, data
             conn.execute("UPDATE project SET root_path='unavailable' WHERE id=1")
             conn.commit()
         failed = client.post("/query", json={**body, "question": "听不懂"}).json()
-        # 源目录不可用时，已经保存的工作区源码仍可用于续讲。
-        assert failed["text"] and failed["citations"]
-        assert failed["evidence_review"]["status"] == "verified"
+        # 续讲不依赖源目录读取；历史对话仍可继续，不伪造已重新读取源码的引用。
+        assert failed["response_kind"] == "rephrase" and failed["text"]
+        assert "收件窗口" in failed["text"] and not failed["citations"]
+        assert any("保存的工作区源码快照" in str(m.get("content")) for m in reviewed.calls[-1])
         with open_sqlite(db_path(data_dir)) as conn:
             conn.execute("UPDATE repo_state SET index_epoch=index_epoch+1 WHERE project_id=1")
             conn.commit()
         stale = client.post(
             "/query", json={**body, "conversation_id": old_cid, "question": "再简单一点"}
         ).json()
-        assert stale["tools_used"] == ["read_file"] and stale["citations"]
-        assert stale["citations"][0]["source_kind"] == "workspace"
+        assert stale["tools_used"] == [] and not stale["citations"]
+        # 工作区快照续讲保留来源边界提醒；不强制重读源码，也不伪造新引用。
         assert any("保存的工作区源码快照" in str(m.get("content")) for m in reviewed.calls[-1])
 
 
@@ -274,7 +273,8 @@ def test_sparse_references_preserve_read_material_history_and_discussion(reviewe
             history = PersistentConversationStore(conn).history(f"1:{cid}")
             assert history[-1]["content"] == answer["text"]
         rephrase = client.post("/query", json={**body, "question": "听不懂"}).json()
-        assert rephrase["tools_used"] == ["read_file"]
+        assert rephrase["tools_used"] == [] and rephrase["response_kind"] == "rephrase"
+        assert "收件窗口" in rephrase["text"]
         assert rephrase["evidence_review"]["followup_from"] == "sparse"
 
 

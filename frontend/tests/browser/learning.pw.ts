@@ -359,6 +359,7 @@ test('网页引用打开右侧网页资料并收藏，统一知识库展示三�
 
   await page.goto('/learn/sql-database')
   const reader = page.locator('aside').last()
+  await expect(reader.getByRole('heading', { name: 'SQL 是什么：数据库、表、行与列', exact: true })).toBeVisible()
   await reader.getByRole('button', { name: '知识库', exact: true }).click()
   await expect(reader.locator('h3').filter({ hasText: '知识库' })).toBeVisible()
   await expect(reader.getByRole('tab', { name: /全部/ })).toContainText('3')

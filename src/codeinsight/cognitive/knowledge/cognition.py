@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from collections.abc import Sequence
 from typing import Any
@@ -11,25 +12,46 @@ from typing import Any
 import numpy as np
 
 CATEGORIES = (
+    "background",
+    "preference",
+    "research",
+    "goal",
     "explored_project",
     "explored_tech",
     "obstacle",
     "interest",
-    "preference",
     "saved_topic",
     "learning_history",
+    "reading_history",
+    "expression_request",
     "custom",
 )
 CATEGORY_LABELS = {
+    "background": "用户背景",
+    "preference": "解释偏好",
+    "research": "研究方向",
+    "goal": "长期目标",
     "explored_project": "探索过的项目",
     "explored_tech": "探索过的技术",
-    "obstacle": "理解障碍",
+    "obstacle": "历史理解难点",
     "interest": "关注方向",
-    "preference": "解释偏好",
     "saved_topic": "保存的知识专题",
     "learning_history": "学习历史",
+    "reading_history": "阅读与收藏记录",
+    "expression_request": "当前表达需求",
     "custom": "个人记录",
 }
+CORE_PROFILE_CATEGORIES = ("background", "preference", "research", "goal", "interest")
+EXPLORATION_CATEGORIES = (
+    "explored_project",
+    "explored_tech",
+    "obstacle",
+    "saved_topic",
+    "learning_history",
+    "reading_history",
+    "expression_request",
+    "custom",
+)
 
 
 def _hash(value: str) -> str:
@@ -201,24 +223,38 @@ def search_records(
     project_id: int | None = None,
     embedder: Any = None,
     limit: int = 4,
+    min_semantic: float = 0.0,
 ) -> list[dict[str, Any]]:
-    """语义 + 关键词召回；没有向量时回退到词面匹配和近期记录。"""
+    """语义 + 关键词召回；低相似度不召回，没有匹配时返回空结果。"""
     rows = conn.execute(
         "SELECT * FROM user_cognition WHERE (project_id IS NULL OR ? IS NULL OR project_id = ?) "
         "ORDER BY updated_at DESC LIMIT 200",
         (project_id, project_id),
     ).fetchall()
+    # 迁移标记的旧低质量自动记录不参与召回；用户手动修正后标记会清除。
+    rows = [row for row in rows if not (json.loads(row["metadata_json"] or "{}") or {}).get("legacy_unverified")]
     if not rows:
         return []
     records = {int(row["id"]): row for row in rows}
     scores: dict[int, float] = {}
-    words = [w for w in query.lower().split() if len(w) >= 2]
+    lexical_hits: set[int] = set()
     if query.strip():
-        for word in words:
-            for row in rows:
-                haystack = f"{row['summary']} {row['detail']} {row['category']}".lower()
+        from codeinsight.cognitive.retrieval.tokenizer import split_identifiers
+
+        phrase = " ".join(query.strip().lower().split())
+        words = [w.lower() for w in split_identifiers(query.strip()) if len(w.strip()) >= 2]
+        words = list(dict.fromkeys(words))[:24]
+        for row in rows:
+            haystack = f"{row['summary']} {row['detail']} {row['category']} {row['key']}".lower()
+            cid = int(row["id"])
+            if len(phrase) >= 2 and phrase in haystack:
+                scores[cid] = scores.get(cid, 0.0) + 0.75
+                lexical_hits.add(cid)
+            for word in words:
                 if word and word in haystack:
-                    scores[int(row["id"])] = scores.get(int(row["id"]), 0.0) + 0.5
+                    scores[cid] = scores.get(cid, 0.0) + 0.4
+                    lexical_hits.add(cid)
+    semantic: dict[int, float] = {}
     if query.strip() and embedder is not None and getattr(embedder, "enabled", False):
         try:
             vectors = embedder.encode([query])
@@ -236,7 +272,10 @@ def search_records(
                         continue
                     vec = np.frombuffer(row["vec"], dtype="<f4")
                     if vec.shape == q.shape:
-                        scores[cid] = scores.get(cid, 0.0) + max(0.0, float(vec @ q)) * 2.0
+                        score = float(vec @ q)
+                        semantic[cid] = score
+                        if score >= min_semantic:
+                            scores[cid] = scores.get(cid, 0.0) + score * 2.0
         except Exception:  # noqa: BLE001 —— 降级到词面召回
             pass
     if not query.strip():
@@ -249,6 +288,10 @@ def search_records(
     for cid in ordered:
         item = _public(records[cid])
         item["score"] = round(scores.get(cid, 0.0), 4)
+        item["match"] = {
+            "keyword": cid in lexical_hits,
+            "semantic": round(semantic.get(cid, 0.0), 4),
+        }
         result.append(item)
     return result
 
@@ -295,6 +338,35 @@ def _embed_rows(conn: sqlite3.Connection, record_ids: Sequence[int], embedder: A
         return
 
 
+_PURE_STYLE = re.compile(
+    r"^(?:请|帮我|麻烦|再|还是|能不能|可以|换)?\s*(?:画图|画个图|示意图|流程图|用表|用表格|表格|"
+    r"举个例子|举例|简单一点|简单点|详细一点|详细点|继续深入|展开讲|听不懂|看不懂|没听懂|没看懂|"
+    r"换种说法|换一种说法|用图说明|用表说明|画图示意)",
+    re.I,
+)
+
+
+def core_profile_records(
+    conn: sqlite3.Connection, *, project_id: int | None = None, limit: int = 8
+) -> list[dict[str, Any]]:
+    """稳定核心画像：背景、解释偏好、研究方向、长期目标；不包含探索记忆。"""
+    marks = ",".join("?" for _ in CORE_PROFILE_CATEGORIES)
+    rows = conn.execute(
+        f"SELECT * FROM user_cognition WHERE category IN ({marks}) "
+        "AND (project_id IS NULL OR ? IS NULL OR project_id = ?) "
+        "ORDER BY weight DESC, updated_at DESC LIMIT ?",
+        (*CORE_PROFILE_CATEGORIES, project_id, project_id, limit),
+    ).fetchall()
+    result = []
+    for row in rows:
+        item = _public(row)
+        meta = item.get("metadata") or {}
+        if meta.get("legacy_unverified"):
+            continue
+        result.append(item)
+    return result[:limit]
+
+
 def record_turn(
     conn: sqlite3.Connection,
     *,
@@ -303,76 +375,81 @@ def record_turn(
     question: str,
     answer: Any,
     embedder: Any = None,
+    conversation_id: str = "",
+    reading_context: dict[str, Any] | None = None,
 ) -> None:
-    """在一次成功回答后更新轻量记录；失败静默，不影响主流程。"""
+    """程序只自动记录明确的用户行为；核心画像与障碍由主模型通过记忆工具维护。"""
     saved_ids: list[int] = []
     try:
+
         def remember(**kwargs: Any) -> None:
             saved_ids.append(int(upsert_record(conn, **kwargs)["id"]))
+
+        text = str(question or "").strip()
+        response_kind = str(getattr(answer, "response_kind", "answer"))
+        intent = str(getattr(answer, "followup_intent", "") or "")
 
         remember(
             category="explored_project",
             key=f"project-{project_id}",
             summary=f"探索过项目「{project_name}」",
-            detail=str(question)[:240],
+            detail=text[:240],
             project_id=project_id,
-            metadata={"project_name": project_name},
+            metadata={"source": "user_question", "project_name": project_name},
             weight=1.0,
         )
-        response_kind = str(getattr(answer, "response_kind", "answer"))
-        if response_kind == "rephrase":
-            remember(
-                category="obstacle",
-                key=f"obstacle-{_hash(str(question)[:120])}",
-                summary=f"在追问中需要重新解释：{str(question)[:120]}",
-                detail="用户明确表示上一段解释仍难以理解，希望换一种表示方式。",
-                project_id=project_id,
-                metadata={"question": str(question)[:300]},
-                weight=1.2,
-            )
-        preference_rules = [
-            (("画图", "图示", "示意图", "画个图"), "偏好图示解释", "用户明确要求过用图说明"),
-            (("用表", "表格"), "偏好表格对比", "用户明确要求过用表格说明"),
-            (("例子", "举例"), "偏好具体例子", "用户希望用具体例子理解概念"),
-            (("简单", "通俗", "听不懂", "看不懂", "小白"), "偏好更简单的解释", "用户希望降低术语密度或换更直白的说法"),
-        ]
-        for needles, summary, detail in preference_rules:
-            if any(needle in str(question) for needle in needles):
-                remember(
-                    category="preference",
-                    key=summary,
-                    summary=summary,
-                    detail=detail,
-                    project_id=project_id,
-                    metadata={"question": str(question)[:200]},
-                    weight=1.3,
-                )
-        targets: list[dict[str, Any]] = []
-        for field in ("learning_targets", "learning_entries", "knowledge_sources", "knowledge_links"):
-            for item in getattr(answer, field, []) or []:
-                target = item.get("target") if isinstance(item, dict) else None
-                if isinstance(target, dict):
-                    targets.append(target)
-                elif isinstance(item, dict) and item.get("topic_id"):
-                    targets.append(item)
-        seen: set[str] = set()
-        for target in targets:
-            topic_id = str(target.get("topic_id") or "")
-            title = str(target.get("title") or "").strip()
-            if not topic_id or topic_id in seen or not title:
-                continue
-            seen.add(topic_id)
+        # 算法自动记录实际探索主题（仅来自用户新提问，不记录追问、自动推荐或模型提到的概念）。
+        if (
+            text
+            and not intent
+            and response_kind == "answer"
+            and len(text) >= 4
+            and not _PURE_STYLE.match(text)
+        ):
             remember(
                 category="explored_tech",
-                key=topic_id,
-                summary=title,
-                detail="在对话中查看或引用的知识资料",
+                key=f"theme-{_hash(' '.join(text.lower().split()))}",
+                summary=text[:140],
+                detail="用户在提问中主动关注的主题。",
                 project_id=project_id,
-                metadata={"topic_id": topic_id, "href": target.get("href", f"/learn/{topic_id}")},
-                weight=1.0,
+                metadata={"source": "user_question", "conversation_id": conversation_id},
+                weight=0.8,
             )
-            if len(seen) >= 4:
-                break
+        # 用户实际打开/停留在阅读目标（显式阅读上下文且读取成功）才记录阅读历史。
+        if (
+            isinstance(reading_context, dict)
+            and reading_context.get("kind") == "knowledge"
+            and getattr(answer, "reading_status", "") == "ok"
+        ):
+            target = None
+            for source in getattr(answer, "knowledge_sources", []) or []:
+                candidate = source.get("target") if isinstance(source, dict) else None
+                if isinstance(candidate, dict) and candidate.get("topic_id"):
+                    target = candidate
+                    break
+            topic_id = str((target or {}).get("topic_id") or reading_context.get("topic_id") or "")
+            title = str(
+                (target or {}).get("title")
+                or reading_context.get("title")
+                or topic_id
+                or "知识资料"
+            )
+            if topic_id:
+                remember(
+                    category="reading_history",
+                    key=topic_id,
+                    summary=f"阅读过：{title}",
+                    detail=str(reading_context.get("section_title") or ""),
+                    project_id=project_id,
+                    metadata={
+                        "source": "explicit_reading",
+                        "action": "read",
+                        "topic_id": topic_id,
+                        "href": (target or {}).get("href", f"/learn/{topic_id}"),
+                        "conversation_id": conversation_id,
+                    },
+                    weight=0.8,
+                )
         if saved_ids and embedder is not None:
             _embed_rows(conn, saved_ids, embedder)
             conn.commit()

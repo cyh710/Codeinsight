@@ -116,6 +116,7 @@ def knowledge_search(
     mode: str = Query(default="discover", pattern="^(discover|read)$"),
     kinds: str | None = None,
     project_id: int | None = None,
+    scope: str = Query(default="all", pattern="^(all|project|global)$"),
 ) -> dict[str, Any]:
     """统一知识库检索。
 
@@ -131,6 +132,7 @@ def knowledge_search(
             kinds=kind_list,
             project_id=project_id,
             mode=mode,
+            scope=scope,
         )
     finally:
         conn.close()
@@ -158,6 +160,9 @@ class TopicSaveIn(BaseModel):
     body: str = Field(min_length=1)
     topic_id: str | None = None
     append: bool = False
+    section_id: str | None = None
+    section_title: str | None = None
+    section_append: bool = False
     project_id: int | None = None
     sources: list[dict[str, Any]] | None = None
     metadata: dict[str, Any] | None = None
@@ -168,6 +173,10 @@ class ItemUpdateIn(BaseModel):
     summary: str | None = Field(default=None, max_length=2000)
     body: str | None = None
     append: bool = False
+    project_id: int | None = None
+    section_id: str | None = None
+    section_title: str | None = None
+    section_append: bool = False
 
 
 class ReferenceIn(BaseModel):
@@ -204,16 +213,22 @@ def save_topic(body: TopicSaveIn) -> dict[str, Any]:
             item_id = int(existing["id"])
             if project_id is None:
                 project_id = existing.get("project_id")
-        saved = hub.save_topic(
-            project_id=project_id,
-            title=body.title.strip(),
-            summary=body.summary.strip(),
-            body=body.body,
-            item_id=item_id,
-            append=body.append,
-            sources=body.sources,
-            metadata=body.metadata,
-        )
+        try:
+            saved = hub.save_topic(
+                project_id=project_id,
+                title=body.title.strip(),
+                summary=body.summary.strip(),
+                body=body.body,
+                item_id=item_id,
+                append=body.append,
+                section_id=body.section_id,
+                section_title=body.section_title,
+                section_append=body.section_append,
+                sources=body.sources,
+                metadata=body.metadata,
+            )
+        except (ValueError, TypeError) as exc:
+            raise bad_request(str(exc)) from None
         return _topic_or_404(hub, saved["public_id"])
     finally:
         conn.close()
@@ -228,13 +243,20 @@ def update_item(public_id: str, body: ItemUpdateIn) -> dict[str, Any]:
             raise bad_request("标题不能为空。")
         if body.body is not None and not body.append and not body.body.strip():
             raise bad_request("正文不能为空。")
-        updated = hub.update_item(
-            public_id,
-            title=body.title.strip() if body.title is not None else None,
-            summary=body.summary.strip() if body.summary is not None else None,
-            body=body.body if body.body is not None else None,
-            append=body.append,
-        )
+        try:
+            updated = hub.update_item(
+                public_id,
+                title=body.title.strip() if body.title is not None else None,
+                summary=body.summary.strip() if body.summary is not None else None,
+                body=body.body if body.body is not None else None,
+                append=body.append,
+                project_id=body.project_id,
+                section_id=body.section_id,
+                section_title=body.section_title,
+                section_append=body.section_append,
+            )
+        except (ValueError, TypeError) as exc:
+            raise bad_request(str(exc)) from None
         if updated is None:
             raise ApiFailure(
                 status_code=404,

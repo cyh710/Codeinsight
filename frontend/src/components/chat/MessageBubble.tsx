@@ -161,6 +161,16 @@ const MessageBubble = memo(function MessageBubble({ message, onOpenCitation: ori
             {message.error.title} · {message.error.hint}
           </p>
         )}
+        {settled && message.commentary && message.commentary.length > 0 && (
+          <details className="mt-2 text-xs text-slate-500">
+            <summary className="cursor-pointer py-1">查阅说明 · {message.commentary.length} 段</summary>
+            <div className="space-y-1.5 rounded-lg bg-slate-50/70 p-2">
+              {message.commentary.map((part, index) => (
+                <p key={index} className="whitespace-pre-wrap text-[11px] leading-5 text-slate-500">{part}</p>
+              ))}
+            </div>
+          </details>
+        )}
         {settled && message.webSources && message.webSources.length > 0 && (
           <nav aria-label="网页来源" className="mt-3 rounded-xl border border-sky-100 bg-sky-50/40 p-2.5">
             <p className="mb-1.5 text-[10px] font-semibold text-sky-700">网页来源 · {message.webSources.length}</p>

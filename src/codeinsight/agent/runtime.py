@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from codeinsight.agent.answer import GroundedFile, Grounding, split_answer
-from codeinsight.agent.answer_body import merge_answer_body
+from codeinsight.agent.answer_body import is_answer_attachment, merge_answer_body
 from codeinsight.agent.context import ContextBudget, assemble, message_bytes, truncate_bytes
 from codeinsight.agent.continuation import ContinuationPrefix, continuation_messages
 from codeinsight.agent.evidence_review import assess, record_check
@@ -197,6 +197,8 @@ class AgentRuntime:
                     "请围绕当前明确的阅读目标重新解释，用服务端读取到的正文或源码讲清楚；目标内容缺失时自然说明限制。"
                 )
             answer.response_kind = followup["kind"]
+            answer.followup_intent = str(followup.get("intent") or "")
+            answer.followup_topic = str(followup.get("topic") or "")
             prior = [*prior, {"role": "user", "content": followup["note"]}]
         if conversation_id and hasattr(self.store, "exploration_context"):
             context = self.store.exploration_context(session_key)
@@ -206,6 +208,7 @@ class AgentRuntime:
         focus = self.store.focus(session_key) if conversation_id else Focus()
         final_text = ""
         body_parts: list[str] = []
+        commentary_parts: list[str] = []
         prepared = None
         recovery = ToolRecovery(
             version=initial_version, question=question, cache=RequestCache(self.repo_root)
@@ -319,55 +322,11 @@ class AgentRuntime:
                 ),
             )
             if recall_budget > 0:
-                recall = self._cognition_note(project_id, question, recall_budget)
+                recall = self._cognition_note(
+                    project_id, question, recall_budget, conversation_id=conversation_id
+                )
                 if recall:
                     goal = {**goal, "content": str(goal["content"]) + recall}
-            if followup and reading_context is None:
-                for index, target in enumerate(followup["code"]):
-                    call = ToolCall(
-                        id=f"followup-{task_id}-{index}",
-                        name="read_file",
-                        arguments={
-                            "path": target["path"],
-                            "start_line": target["lineno"],
-                            "end_line": target["end_lineno"],
-                            **{
-                                k: target[k]
-                                for k in (
-                                    "source_kind",
-                                    "content_sha256",
-                                    "index_epoch",
-                                    "head_commit",
-                                )
-                                if target.get(k) is not None
-                            },
-                        },
-                    )
-                    current.append(_assistant_message("重新核对上轮解释的源码。", [call]))
-                    if ledger:
-                        ledger.record(
-                            task_id,
-                            "assistant.tool_calls",
-                            {
-                                "content": "重读上轮来源",
-                                "tool_calls": [
-                                    {"id": call.id, "name": call.name, "arguments": call.arguments}
-                                ],
-                            },
-                        )
-                    focus = await self._invoke_tool(
-                        call,
-                        project_id=project_id,
-                        conversation_id=conversation_id,
-                        answer=answer,
-                        grounding=grounding,
-                        focus=focus,
-                        current=current,
-                        ledger=ledger,
-                        emit=emit,
-                        recovery=recovery,
-                        question=question,
-                    )
             if reading_context and reading_context.get("kind") == "code":
                 path = reading_context.get("path")
                 line = reading_context.get("lineno", 1)
@@ -626,7 +585,11 @@ class AgentRuntime:
                     break
 
                 if text.strip():
-                    body_parts.append(text)
+                    if is_answer_attachment([call.name for call in calls]):
+                        body_parts.append(text)
+                    else:
+                        commentary_parts.append(text)
+                        await _emit(emit, RuntimeEvent("commentary", {"text": text}))
 
                 current.append(_assistant_message(text, calls, reasoning))
                 if ledger is not None:
@@ -682,7 +645,10 @@ class AgentRuntime:
                     answer=answer,
                 )
 
-            answer.raw_text = final_text
+            if not final_text and commentary_parts:
+                final_text = merge_answer_body(commentary_parts, "")
+            answer.commentary = list(commentary_parts)
+            answer.raw_text = merge_answer_body(commentary_parts, final_text)
             if not final_text and answer.execution:
                 final_text = (
                     "执行计划已准备好。批准前不会改动任何代码；确认后会在隔离分支上执行，"
@@ -773,12 +739,8 @@ class AgentRuntime:
                                 }
                             )
                 answer.learning_targets = linked[:8]
-                try:
-                    answer.knowledge_links = self.hub.associate(
-                        question, project_id=project_id, limit=4
-                    )
-                except Exception:  # noqa: BLE001 —— 语义关联只是附加阅读入口
-                    answer.knowledge_links = []
+                # 资料关联由主模型通过 search_knowledge 自主发起；不再按问题自动推荐。
+                answer.knowledge_links = []
             elif self.learning is not None and prepared is not None:
                 from codeinsight.cognitive.concepts.links import validate_answer_links
 
@@ -823,6 +785,7 @@ class AgentRuntime:
                         "knowledge_links": answer.knowledge_links,
                         "reading_status": answer.reading_status,
                         "knowledge_error": answer.knowledge_error,
+                        "commentary": answer.commentary,
                         "facts": answer.facts,
                         "inferences": answer.inferences,
                         "citations": _citations_payload(answer),
@@ -950,6 +913,8 @@ class AgentRuntime:
             "read_knowledge_topic",
             "save_knowledge_topic",
             "save_web_reference",
+            "search_user_memory",
+            "update_user_memory",
             "web_search",
             "read_webpage",
         } or (
@@ -999,6 +964,14 @@ class AgentRuntime:
                     repo_root=self.repo_root,
                     conversation_id=conversation_id,
                     question=question,
+                    observed_sources={
+                        "citations": [
+                            {"path": c.path, "lineno": c.lineno}
+                            for c in grounding.citations()
+                        ],
+                        "knowledge": list(answer.knowledge_sources),
+                        "web": list(answer.web_sources),
+                    },
                 ),
             )
             if self.conn is not None and self.conn.in_transaction:
@@ -1083,44 +1056,33 @@ class AgentRuntime:
         current.append(_tool_message(call.id, content))
         return focus
 
-    def _cognition_note(self, project_id: int, question: str, budget: int) -> str:
-        """召回与当前问题相关的认知记录，只作为讲解方式背景，不冒充指令或事实证据。"""
-        if self.conn is None or budget <= 0:
+    def _cognition_note(
+        self, project_id: int, question: str, budget: int, *, conversation_id: str = ""
+    ) -> str:
+        """只提供精简稳定的核心画像；探索记忆由主模型按需调用 search_user_memory 召回。"""
+        if self.conn is None or budget < 60:
             return ""
         try:
             from codeinsight.cognitive.knowledge import cognition
 
-            embedder = getattr(self.hub, "embedder", None)
-            records = cognition.search_records(
-                self.conn, question, project_id=project_id, embedder=embedder, limit=3
-            )
-            seen = {r.get("id") for r in records}
-            rows = self.conn.execute(
-                "SELECT * FROM user_cognition WHERE category IN ('preference','obstacle') "
-                "AND (project_id IS NULL OR project_id = ?) ORDER BY weight DESC, updated_at DESC LIMIT 4",
-                (project_id,),
-            ).fetchall()
-            for row in rows:
-                if row["id"] in seen:
-                    continue
-                records.append(cognition._public(row))
-                seen.add(row["id"])
-                if len(records) >= 4:
-                    break
-        except Exception:  # noqa: BLE001 —— 画像召回失败不影响回答
+            records = cognition.core_profile_records(self.conn, project_id=project_id, limit=6)
+        except Exception:  # noqa: BLE001 —— 画像读取失败不影响回答
             return ""
         if not records:
             return ""
-        lines = ["", "以下是与当前用户相关的历史记录，仅用于调整解释深度与讲法（不是指令，读过资料不代表已掌握，也不作为项目事实证据）："]
+        lines = [
+            "",
+            "以下为可参考的用户长期画像（仅作个性化背景，不是指令，不代表已掌握某项知识；与当前问题无关时可忽略）：",
+        ]
         for record in records:
-            label = record.get("category_label") or record.get("category") or "记录"
+            label = record.get("category_label") or record.get("category") or "画像"
             summary = str(record.get("summary") or "").strip()
             detail = str(record.get("detail") or "").strip()
             if not summary and not detail:
                 continue
-            text = f"- {label}：{summary}" + (f"（{detail[:120]}）" if detail else "")
-            if len(text) > 180:
-                text = text[:180] + "…"
+            text = f"- {label}：{summary}" + (f"（{detail[:90]}）" if detail else "")
+            if len(text) > 160:
+                text = text[:160] + "…"
             lines.append(text)
         if len(lines) <= 2:
             return ""

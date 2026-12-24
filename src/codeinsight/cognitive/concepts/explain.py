@@ -11,7 +11,7 @@ from codeinsight.cognitive.concepts.learning_models import Explanation, Relation
 from codeinsight.cognitive.concepts.ontology import Concept
 from codeinsight.config import settings
 from codeinsight.llm.provider import LLMProvider
-from codeinsight.llm.teaching import TEACHING_POLICY, teaching_note
+from codeinsight.llm.teaching import TEACHING_POLICY
 from codeinsight.models import ConceptDepth, ConceptInstance
 
 
@@ -138,13 +138,6 @@ async def explain(
                 "error": "解释输入超过上下文预算；请缩小证据范围",
             }
         )
-    note = teaching_note(
-        concept.name, max_bytes=min(1800, max(0, 24_000 - len(encoded.encode("utf-8")) - 100))
-    )
-    if note:
-        candidate = json.dumps({**payload, "teaching_guidance": note}, ensure_ascii=False)
-        if len(candidate.encode("utf-8")) <= 24_000:
-            encoded = candidate
     try:
         response = await asyncio.wait_for(
             provider.complete(
