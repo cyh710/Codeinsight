@@ -67,6 +67,8 @@ export interface ChatMessage {
   tools?: ToolTimelineItem[]
   /** 工具调用轮的过渡说明，与正式正文分开展示。 */
   commentary?: string[]
+  /** 第一阶段项目认知 Agent 产出的内部材料，不进入正式正文。 */
+  cognition?: string
   /** 本轮积累的证据（边流边长，右栏实时渲染）。 */
   evidence?: PanelEvidence[]
   knowledgeSources?: KnowledgeHit[]

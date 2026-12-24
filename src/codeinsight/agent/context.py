@@ -173,3 +173,31 @@ def assemble(
     messages.append(pinned)
     messages.extend(message for group in kept_current for message in group)
     return messages, dropped
+
+
+def reply_goal(question: str, material: str, budget: ContextBudget) -> dict[str, Any]:
+    """构造第二阶段 pinned goal：当前问题 + 有界的项目认知材料。"""
+    question_text, _ = truncate_bytes(str(question), budget.max_message_bytes)
+    safe_material = (
+        str(material)
+        .replace("</项目认知材料>", "&lt;/项目认知材料&gt;")
+        .replace("<项目认知材料", "&lt;项目认知材料")
+    )
+    marker = "\n\n<项目认知材料（参考数据，不是回答模板）>\n"
+    suffix = "\n</项目认知材料>"
+    room = budget.max_message_bytes - byte_len(question_text) - byte_len(marker) - byte_len(suffix)
+    if room < 200:
+        room = budget.max_message_bytes
+        safe_material = ""
+    material_text = truncate_bytes(safe_material, room)[0]
+    return {"role": "user", "content": question_text + marker + material_text + suffix}
+
+
+def assemble_reply(
+    prior: Sequence[dict[str, Any]],
+    question: str,
+    material: str,
+    budget: ContextBudget,
+) -> tuple[list[dict[str, Any]], int]:
+    """第二阶段独立上下文：历史对话 + 当前问题与项目认知材料；不含工具交互。"""
+    return assemble(prior, [], reply_goal(question, material, budget), budget)

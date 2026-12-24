@@ -108,6 +108,7 @@ export function applySseEvent(
         evidenceReview: event.data.evidence_review,
         execution: event.data.execution ?? null,
         commentary: event.data.commentary ?? m.commentary ?? [],
+        cognition: event.data.cognition ?? m.cognition,
       }))
     case 'error':
       // 只记录，不中断：契约保证 done 仍会来，由 done 统一收尾。

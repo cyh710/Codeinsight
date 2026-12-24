@@ -198,6 +198,10 @@ class Answer:
     """保留字段：不再自动推荐；资料关联由主模型通过知识工具自主发起。"""
     commentary: list[str] = field(default_factory=list)
     """工具调用轮中模型输出的过渡说明；保留用于回看，不混入正式回答正文。"""
+    cognition: str = ""
+    """第一阶段项目认知 Agent 产出的内部认知材料；不是用户看到的正式回答。"""
+    reply_model_id: str = ""
+    """第二阶段主对话模型标识；未启用双阶段时为空。"""
     followup_intent: str = ""
     """续讲意图线索（visualize/example/clarify/detail/rephrase），不限制主模型判断。"""
     followup_topic: str = ""

@@ -1015,10 +1015,15 @@ export const mockApi = {
     const activeProvider = providers.find((item) => item.id === request.active?.provider_id)
     const activeModel = activeProvider?.models.find((item) => item.id === request.active?.model_id)
     const active = activeProvider && activeModel ? { provider_id: activeProvider.id, model_id: activeModel.id } : null
+    const replyProvider = providers.find((item) => item.id === request.reply?.provider_id)
+    const replyModel = replyProvider?.models.find((item) => item.id === request.reply?.model_id)
+    const reply = replyProvider && replyModel ? { provider_id: replyProvider.id, model_id: replyModel.id } : null
     mockModelSettings = {
       providers,
       active,
+      reply,
       active_source: active ? 'profile' : mockModelSettings.env_fallback.available ? 'env' : 'none',
+      reply_source: reply ? 'profile' : 'follow',
       env_fallback: { ...mockModelSettings.env_fallback },
     }
     return cloneMockModelSettings()
@@ -1046,7 +1051,9 @@ export const mockApi = {
 let mockModelSettings: import('./types').ModelSettings = {
   providers: [],
   active: null,
+  reply: null,
   active_source: 'none',
+  reply_source: 'follow',
   env_fallback: {
     available: false,
     protocol: 'openai',
@@ -1063,6 +1070,7 @@ function cloneMockModelSettings(): import('./types').ModelSettings {
       models: provider.models.map((model) => ({ ...model })),
     })),
     active: mockModelSettings.active ? { ...mockModelSettings.active } : null,
+    reply: mockModelSettings.reply ? { ...mockModelSettings.reply } : null,
     env_fallback: { ...mockModelSettings.env_fallback },
   }
 }

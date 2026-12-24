@@ -226,6 +226,14 @@ function activeFrom(settings: ModelSettings): ActiveDraft | null {
   return { providerId: active.provider_id, modelId: active.model_id }
 }
 
+function replyFrom(settings: ModelSettings): ActiveDraft | null {
+  const active = settings.reply
+  if (!active) return null
+  const provider = settings.providers.find((item) => item.id === active.provider_id)
+  if (!provider || !provider.models.some((item) => item.id === active.model_id)) return null
+  return { providerId: active.provider_id, modelId: active.model_id }
+}
+
 function displayProviderName(provider: ProviderDraft): string {
   return (
     provider.name.trim() ||
@@ -306,6 +314,7 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [reloadToken, setReloadToken] = useState(0)
   const [providers, setProviders] = useState<ProviderDraft[]>([])
   const [active, setActive] = useState<ActiveDraft | null>(null)
+  const [reply, setReply] = useState<ActiveDraft | null>(null)
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null)
   const [addingProvider, setAddingProvider] = useState(false)
   const [envFallback, setEnvFallback] = useState<ModelSettings['env_fallback']>(EMPTY_FALLBACK)
@@ -330,6 +339,7 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
       setLoadError('')
       setProviders([])
       setActive(null)
+      setReply(null)
       setSelectedProviderId(null)
       setAddingProvider(false)
       setEnvFallback(EMPTY_FALLBACK)
@@ -357,6 +367,7 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
         const nextActive = activeFrom(data)
         setProviders(nextProviders)
         setActive(nextActive)
+        setReply(replyFrom(data))
         setSelectedProviderId(nextActive?.providerId ?? nextProviders[0]?.id ?? null)
         setEnvFallback(data.env_fallback || EMPTY_FALLBACK)
         setStatus('ready')
@@ -696,6 +707,15 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
       )
         ? active
         : null
+    const replyValid =
+      reply &&
+      providers.some(
+        (provider) =>
+          provider.id === reply.providerId &&
+          provider.models.some((model) => model.id === reply.modelId),
+      )
+        ? reply
+        : null
     setSaving(true)
     try {
       const data = await api.putModelSettings({
@@ -719,12 +739,16 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
         active: activeValid
           ? { provider_id: activeValid.providerId, model_id: activeValid.modelId }
           : null,
+        reply: replyValid
+          ? { provider_id: replyValid.providerId, model_id: replyValid.modelId }
+          : null,
       })
       editTokenRef.current += 1
       const nextProviders = providersFrom(data)
       const nextActive = activeFrom(data)
       setProviders(nextProviders)
       setActive(nextActive)
+      setReply(replyFrom(data))
       setSelectedProviderId(nextActive?.providerId ?? nextProviders[0]?.id ?? null)
       setEnvFallback(data.env_fallback || EMPTY_FALLBACK)
       setDirty(false)
@@ -761,6 +785,32 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
           <span className="font-medium text-slate-700">Anthropic 兼容</span>端点；一个供应商下可管理多个模型型号，
           点模型左侧圆点设为当前使用。API Key 只保存在本机，不会回显。
         </p>
+
+        {status === 'ready' && (
+          <label className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <span className="font-medium text-slate-700">主对话模型</span>
+            <select
+              aria-label="主对话模型"
+              className="wb-input min-w-48 py-1 text-xs"
+              value={reply ? `${reply.providerId}:${reply.modelId}` : ''}
+              onChange={(event) => {
+                const value = event.target.value
+                setReply(value ? { providerId: value.split(':')[0], modelId: value.split(':').slice(1).join(':') } : null)
+                markDirty()
+              }}
+            >
+              <option value="">跟随项目认知模型</option>
+              {providers.flatMap((provider) =>
+                provider.models.map((model) => (
+                  <option key={`${provider.id}:${model.id}`} value={`${provider.id}:${model.id}`}>
+                    {displayProviderName(provider)} · {model.model}
+                  </option>
+                )),
+              )}
+            </select>
+            <span className="text-[10px] text-slate-400">项目认知负责工具查阅（温度 0）；主对话负责自然回答（温度 0.6，可独立选择模型）。</span>
+          </label>
+        )}
 
         {status === 'loading' && (
           <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-6 text-xs text-slate-500" role="status">

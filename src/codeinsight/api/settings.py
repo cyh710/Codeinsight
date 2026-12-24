@@ -80,6 +80,7 @@ class ActiveModelIn(BaseModel):
 class ModelsSettingsIn(BaseModel):
     providers: list[ProviderIn] = Field(default_factory=list)
     active: ActiveModelIn | None = None
+    reply: ActiveModelIn | None = None
 
 
 class ModelTestIn(BaseModel):
@@ -149,7 +150,18 @@ def put_model_settings(body: ModelsSettingsIn) -> dict:
                 hint="先保存供应商与模型，或清空当前使用项以回退环境变量",
             )
         active = {"provider_id": provider_id, "model_id": model_id}
-    save_model_settings(settings.data_dir, providers, active)
+    reply: dict[str, str] | None = None
+    if body.reply is not None:
+        provider_id = (body.reply.provider_id or "").strip()
+        model_id = (body.reply.model_id or "").strip()
+        provider = next((item for item in providers if item.id == provider_id), None)
+        if provider is None or not any(item.id == model_id for item in provider.models):
+            raise bad_request(
+                f"reply 指向不存在的供应商或模型：{provider_id}/{model_id}",
+                hint="主对话模型需选择已保存的模型，或留空跟随项目认知模型",
+            )
+        reply = {"provider_id": provider_id, "model_id": model_id}
+    save_model_settings(settings.data_dir, providers, active, reply)
     return settings_snapshot(settings.data_dir, settings)
 
 

@@ -8,7 +8,7 @@ import pytest
 
 from codeinsight.agent.context import ContextBudget, message_bytes
 from codeinsight.agent.followup import prepare_followup
-from codeinsight.agent.prompts import SYSTEM_PROMPT
+from codeinsight.agent.prompts import COGNITION_SYSTEM_PROMPT, REPLY_SYSTEM_PROMPT, SYSTEM_PROMPT
 from codeinsight.agent.runtime import AgentRuntime
 from codeinsight.agent.session import ConversationStore
 from codeinsight.agent.tool import ToolRegistry, ToolResult
@@ -36,13 +36,18 @@ class PromptProbe:
         return json.dumps({"summary": self.text, "inferences": []}, ensure_ascii=False)
 
 
-def test_system_prompt_uses_new_structure_without_teaching_policy_or_examples():
-    assert "像熟悉项目的技术伙伴一样与用户自然交流" in SYSTEM_PROMPT
-    assert "查阅源码是获取项目知识的方式，而不是回答的组织方式。" in SYSTEM_PROMPT
-    assert "开发任务是怎么完成的" not in SYSTEM_PROMPT
-    assert "能不能简化开发流程" not in SYSTEM_PROMPT
-    assert "## 多轮交流与深入理解" not in SYSTEM_PROMPT
-    assert "SQL 用来向数据库表达你要哪些数据" not in SYSTEM_PROMPT
+def test_cognition_and_reply_prompts_are_separate():
+    assert SYSTEM_PROMPT == COGNITION_SYSTEM_PROMPT
+    assert "你是 CodeInsight 的项目认知 Agent" in COGNITION_SYSTEM_PROMPT
+    assert "你是 CodeInsight，一个熟悉软件项目" in REPLY_SYSTEM_PROMPT
+    assert COGNITION_SYSTEM_PROMPT != REPLY_SYSTEM_PROMPT
+    assert "propose_execution" in COGNITION_SYSTEM_PROMPT
+    assert "save_knowledge_topic" in COGNITION_SYSTEM_PROMPT
+    assert "web_search" in COGNITION_SYSTEM_PROMPT
+    assert "标记为 `svg` 的围栏块" in REPLY_SYSTEM_PROMPT
+    assert "标记为 `svg` 的围栏块" not in COGNITION_SYSTEM_PROMPT
+    assert "开发任务是怎么完成的" not in COGNITION_SYSTEM_PROMPT
+    assert "SQL 用来向数据库表达你要哪些数据" not in COGNITION_SYSTEM_PROMPT
 
 
 @pytest.mark.parametrize("limit", [600, 24_000])

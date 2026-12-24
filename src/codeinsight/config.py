@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     llm_max_tokens: PositiveInt = 100000
     """模型输出预算上限；默认 100000，避免人为小上限截断正常回答（可用 CI_LLM_MAX_TOKENS 调整）。"""
     llm_timeout_s: float = 120.0
+    reply_temperature: float = 0.6
+    """第二阶段主对话模型温度；第一阶段认知 Agent 固定使用 0.0。"""
+    two_stage_enabled: bool = True
+    """默认启用双阶段：认知 Agent 取证后由独立回复调用生成正式回答。"""
 
     # ── 嵌入（源文档 §3.2「语义检索：Embedding + BM25」）──
     embedding_base_url: str = "https://api.siliconflow.cn/v1"

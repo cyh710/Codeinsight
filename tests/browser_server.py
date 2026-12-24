@@ -395,6 +395,7 @@ def main() -> None:
         settings.data_dir = base / "data"
         settings.embedding_api_key = ""
         settings.llm_api_key = ""
+        settings.two_stage_enabled = False
         for name in ("example-main", "example-other"):
             root = base / name
             root.mkdir()

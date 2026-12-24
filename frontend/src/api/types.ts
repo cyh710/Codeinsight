@@ -975,6 +975,8 @@ export interface ExecutionMetadata {
 
 export interface KnowledgeAnswerMetadata {
   commentary?: string[]
+  cognition?: string
+  reply_model_id?: string
   exploration?: ExplorationResult | null
   knowledge_sources?: KnowledgeHit[]
   learning_entries?: LearningTarget[]
@@ -1051,7 +1053,9 @@ export interface ActiveModel {
 export interface ModelSettings {
   providers: ModelProvider[]
   active: ActiveModel | null
+  reply?: ActiveModel | null
   active_source?: 'profile' | 'env' | 'none'
+  reply_source?: 'profile' | 'follow'
   env_fallback: {
     available: boolean
     protocol: ModelProtocol
@@ -1081,6 +1085,8 @@ export interface ProviderInput {
 export interface ModelSettingsRequest {
   providers: ProviderInput[]
   active: ActiveModel | null
+  /** 可选的主对话模型；null/省略表示跟随项目认知模型。 */
+  reply?: ActiveModel | null
 }
 
 export interface ModelTestRequest {

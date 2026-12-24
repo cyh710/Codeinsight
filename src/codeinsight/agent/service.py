@@ -37,7 +37,7 @@ from codeinsight.cognitive.retrieval.retriever import (
 from codeinsight.config import Settings
 from codeinsight.config import settings as default_settings
 from codeinsight.llm.openai_compat import LLMNotConfigured, OpenAICompatProvider
-from codeinsight.llm.profiles import resolve_provider
+from codeinsight.llm.profiles import resolve_provider, resolve_reply_provider
 from codeinsight.storage.sqlite import ensure_schema, open_sqlite
 
 DEFAULT_AGENT_LANES = frozenset({LANE_BM25, LANE_SYMBOL, LANE_CONCEPT, LANE_DENSE})
@@ -83,6 +83,7 @@ def open_agent(
     *,
     store: ConversationStore | None = None,
     provider=None,
+    reply_provider=None,
     embedder=None,
     concepts_dir: str | Path | None = Path("knowledge/concepts"),
     lanes: frozenset[str] | None = None,
@@ -147,6 +148,12 @@ def open_agent(
         # 设置窗口保存的档案 / 环境变量优先；都没有时仍返回旧的 provider，
         # 让 runtime 在真正调用时给出可操作的“未配置”提示。
         provider = resolve_provider(path.parent, conf) or build_provider(conf)
+    two_stage = bool(conf.two_stage_enabled) and reply_provider is not False
+    if two_stage:
+        reply = reply_provider if reply_provider is not None else resolve_reply_provider(path.parent, conf)
+        reply_provider = reply or provider
+    else:
+        reply_provider = None
 
     if concepts_dir is not None:
         from codeinsight.cognitive.indexing.concepts_sync import refresh_project_concepts
@@ -207,6 +214,7 @@ def open_agent(
         learning=learning,
         hub=hub,
         provider=provider,
+        reply_provider=reply_provider,
         registry=build_tools(services),
         store=store if store is not None else _DEFAULT_STORE,
         conn=conn,
@@ -217,6 +225,7 @@ def open_agent(
             max_tokens=conf.llm_max_tokens,
             max_model_turns=conf.max_model_turns,
             max_tool_calls_per_turn=conf.max_tool_calls_per_turn,
+            reply_temperature=getattr(conf, "reply_temperature", 0.6),
         ),
     )
     return AgentSession(

@@ -305,6 +305,8 @@ async def query(body: QueryBody) -> dict[str, Any]:
         "reading_status": answer.reading_status,
         "knowledge_error": answer.knowledge_error,
         "commentary": answer.commentary,
+        "cognition": answer.cognition,
+        "reply_model_id": answer.reply_model_id,
         "exploration": answer.exploration,
         "execution": answer.execution,
     }

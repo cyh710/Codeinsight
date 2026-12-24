@@ -246,11 +246,13 @@ def load_model_settings(data_dir: str | Path) -> dict[str, Any]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"active": None, "providers": []}
+        return {"active": None, "reply": None, "providers": []}
     if not isinstance(payload, Mapping):
-        return {"active": None, "providers": []}
+        return {"active": None, "reply": None, "providers": []}
     if "providers" not in payload:
-        return _migrate_v1(payload)
+        migrated = _migrate_v1(payload)
+        migrated.setdefault("reply", None)
+        return migrated
 
     providers: list[ModelProvider] = []
     seen_ids: set[str] = set()
@@ -271,11 +273,22 @@ def load_model_settings(data_dir: str | Path) -> dict[str, Any]:
         provider = next((p for p in providers if p.id == provider_id), None)
         if provider is not None and any(m.id == model_id for m in provider.models):
             active = {"provider_id": provider_id, "model_id": model_id}
-    return {"active": active, "providers": providers}
+    reply: dict[str, str] | None = None
+    raw_reply = payload.get("reply")
+    if isinstance(raw_reply, Mapping):
+        provider_id = _clean_str(raw_reply.get("provider_id"))
+        model_id = _clean_str(raw_reply.get("model_id"))
+        provider = next((p for p in providers if p.id == provider_id), None)
+        if provider is not None and any(m.id == model_id for m in provider.models):
+            reply = {"provider_id": provider_id, "model_id": model_id}
+    return {"active": active, "reply": reply, "providers": providers}
 
 
 def save_model_settings(
-    data_dir: str | Path, providers: Sequence[ModelProvider], active: Mapping[str, str] | None
+    data_dir: str | Path,
+    providers: Sequence[ModelProvider],
+    active: Mapping[str, str] | None,
+    reply: Mapping[str, str] | None = None,
 ) -> None:
     path = model_settings_path(data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -284,6 +297,11 @@ def save_model_settings(
         "active": (
             {"provider_id": active["provider_id"], "model_id": active["model_id"]}
             if active
+            else None
+        ),
+        "reply": (
+            {"provider_id": reply["provider_id"], "model_id": reply["model_id"]}
+            if reply
             else None
         ),
         "providers": [
@@ -447,6 +465,15 @@ def active_profile(data_dir: str | Path) -> ModelProfile | None:
     return profile_from_model(*picked)
 
 
+def reply_profile(data_dir: str | Path) -> ModelProfile | None:
+    """可选的独立主对话模型；未配置时返回 None（跟随当前主模型）。"""
+    stored = load_model_settings(data_dir)
+    picked = active_model(stored["providers"], stored.get("reply"))
+    if picked is None:
+        return None
+    return profile_from_model(*picked)
+
+
 def provider_from_profile(profile: ModelProfile, *, default_timeout_s: float = DEFAULT_TIMEOUT_S):
     timeout_s = profile.timeout_s or default_timeout_s
     # 本地自托管端点（Ollama / vLLM / LM Studio）经常不校验 Key，
@@ -498,15 +525,26 @@ def resolve_provider(data_dir: str | Path, conf: Settings):
     return None
 
 
+def resolve_reply_provider(data_dir: str | Path, conf: Settings):
+    """可选的独立回复模型 provider；未单独配置时返回 None，由调用方跟随主模型。"""
+    profile = reply_profile(data_dir)
+    if profile is None:
+        return None
+    return provider_from_profile(profile, default_timeout_s=conf.llm_timeout_s)
+
+
 def settings_snapshot(data_dir: str | Path, conf: Settings) -> dict[str, Any]:
     """GET /settings/models 的响应体（不含任何明文 Key）。"""
     stored = load_model_settings(data_dir)
     active = stored["active"]
     picked = active_model(stored["providers"], active)
     fallback = env_profile(conf)
+    reply_picked = active_model(stored["providers"], stored.get("reply"))
     return {
         "providers": [provider.public(active) for provider in stored["providers"]],
         "active": active,
+        "reply": stored.get("reply"),
+        "reply_source": "profile" if reply_picked is not None else "follow",
         "active_source": "profile" if picked is not None else ("env" if fallback else "none"),
         "env_fallback": {
             "available": bool(conf.llm_api_key),

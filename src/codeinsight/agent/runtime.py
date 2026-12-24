@@ -26,13 +26,20 @@ from typing import Any
 
 from codeinsight.agent.answer import GroundedFile, Grounding, split_answer
 from codeinsight.agent.answer_body import is_answer_attachment, merge_answer_body
-from codeinsight.agent.context import ContextBudget, assemble, message_bytes, truncate_bytes
+from codeinsight.agent.context import (
+    ContextBudget,
+    assemble,
+    assemble_reply,
+    message_bytes,
+    reply_goal,
+    truncate_bytes,
+)
 from codeinsight.agent.continuation import ContinuationPrefix, continuation_messages
 from codeinsight.agent.evidence_review import assess, record_check
 from codeinsight.agent.exploration import normalize, plain, version
 from codeinsight.agent.followup import prepare_followup
 from codeinsight.agent.ledger import EventLedger, new_task_id
-from codeinsight.agent.prompts import SYSTEM_PROMPT
+from codeinsight.agent.prompts import COGNITION_SYSTEM_PROMPT, REPLY_SYSTEM_PROMPT
 from codeinsight.agent.recovery import ToolRecovery
 from codeinsight.agent.request_cache import RequestCache
 from codeinsight.agent.selection import SelectionError, code_selection
@@ -72,6 +79,8 @@ class RuntimeConfig:
     max_tool_calls_per_turn: int = 16
     max_tokens: int = DEFAULT_MAX_TOKENS
     temperature: float = 0.0
+    reply_temperature: float = 0.6
+    reply_max_tokens: int = 0
     max_lookup_rounds: int = 40
     max_lookup_calls: int = 60
 
@@ -84,6 +93,7 @@ class AgentRuntime:
         *,
         provider: Any,
         registry: ToolRegistry,
+        reply_provider: Any = None,
         store: ConversationStore | None = None,
         conn: sqlite3.Connection | None = None,
         repo_root: str = "",
@@ -93,6 +103,7 @@ class AgentRuntime:
         hub: Any = None,
     ) -> None:
         self.provider = provider
+        self.reply_provider = reply_provider
         self.registry = registry
         # 空会话容器也有身份；不能因 __len__ 为零而丢掉调用方传入的历史容器。
         self.store = store if store is not None else ConversationStore()
@@ -149,8 +160,16 @@ class AgentRuntime:
             await _emit(outer_emit, event)
 
         emit = public_emit
+        two_stage = self.reply_provider is not None
+        reply_model_id = (
+            str(getattr(self.reply_provider, "model_id", "")) if two_stage else ""
+        )
         task_id = new_task_id()
-        answer = Answer(task_id=task_id, model_id=str(getattr(self.provider, "model_id", "")))
+        answer = Answer(
+            task_id=task_id,
+            model_id=str(getattr(self.provider, "model_id", "")),
+            reply_model_id=reply_model_id,
+        )
         ledger = (
             EventLedger(self.conn, project_id=project_id, conversation_id=conversation_id)
             if self.conn is not None
@@ -174,6 +193,7 @@ class AgentRuntime:
 
         session_key = f"{project_id}:{conversation_id}"
         prior = self.store.history(session_key) if conversation_id else []
+        reply_prior = list(prior)
         goal = {"role": "user", "content": question}
         execution_available = self._execution_available()
         if dev_mode:
@@ -199,6 +219,9 @@ class AgentRuntime:
         final_text = ""
         body_parts: list[str] = []
         commentary_parts: list[str] = []
+        cognition_text = ""
+        reference_blocks: list[str] = []
+        profile_note = ""
         prepared = None
         recovery = ToolRecovery(
             version=initial_version, question=question, cache=RequestCache(self.repo_root)
@@ -254,6 +277,7 @@ class AgentRuntime:
                         knowledge_reading, max_bytes=knowledge_budget
                     )
                     if prepared.context.content:
+                        reference_blocks.append("显式阅读的知识资料：\n" + prepared.context.content)
                         goal = {
                             "role": "user",
                             "content": goal["content"]
@@ -316,6 +340,7 @@ class AgentRuntime:
                     project_id, question, recall_budget, conversation_id=conversation_id
                 )
                 if recall:
+                    profile_note = recall
                     goal = {**goal, "content": str(goal["content"]) + recall}
             if reading_context and reading_context.get("kind") == "code":
                 path = reading_context.get("path")
@@ -334,6 +359,7 @@ class AgentRuntime:
                 )
                 if valid:
                     if selected_code is not None:
+                        reference_blocks.append("用户当前选中的代码：\n" + selected_code)
                         goal = {
                             "role": "user",
                             "content": goal["content"]
@@ -450,7 +476,8 @@ class AgentRuntime:
                     if not messages:
                         answer.incomplete = True
                         notice = "\n\n提示：回答不完整。上下文空间不足，已停止续写。"
-                        await _emit(emit, RuntimeEvent("delta", {"text": notice}))
+                        if not two_stage:
+                            await _emit(emit, RuntimeEvent("delta", {"text": notice}))
                         final_text = merge_answer_body(body_parts, partial) + notice
                         break
                 reason = None
@@ -461,8 +488,9 @@ class AgentRuntime:
                         messages,
                         emit,
                         finishing=finishing or bool(continuation),
-                        has_body=bool(body_parts) and not continuation,
+                        has_body=bool(body_parts) and not continuation and not two_stage,
                         previous=partial,
+                        stream=not two_stage,
                     )
                     last_finish_reason = reason
                     last_reasoning = reasoning
@@ -524,11 +552,15 @@ class AgentRuntime:
                     answer.incomplete = True
                     final_text = merge_answer_body(body_parts, text)
                     notice = ("\n\n" if final_text else "") + "提示：回答不完整。" + warning
-                    await _emit(emit, RuntimeEvent("delta", {"text": notice}))
+                    if not two_stage:
+                        await _emit(emit, RuntimeEvent("delta", {"text": notice}))
                     final_text += notice
                     break
 
                 if not calls or finishing:
+                    if two_stage:
+                        cognition_text = text.strip()
+                        break
                     final_text = merge_answer_body(body_parts, text)
                     if finishing and calls:
                         answer.incomplete = True
@@ -543,7 +575,7 @@ class AgentRuntime:
                     break
 
                 if text.strip():
-                    if is_answer_attachment([call.name for call in calls]):
+                    if not two_stage and is_answer_attachment([call.name for call in calls]):
                         body_parts.append(text)
                     else:
                         commentary_parts.append(text)
@@ -603,35 +635,75 @@ class AgentRuntime:
                     answer=answer,
                 )
 
-            if not final_text and commentary_parts:
-                final_text = merge_answer_body(commentary_parts, "")
-            answer.commentary = list(commentary_parts)
-            answer.raw_text = merge_answer_body(commentary_parts, final_text)
-            if not final_text and answer.execution:
-                final_text = (
-                    "执行计划已准备好。批准前不会改动任何代码；确认后会在隔离分支上执行，"
-                    "完成后由你验收合入。"
+            if two_stage:
+                cognition_text = (cognition_text or final_text or partial).strip()
+                if not cognition_text:
+                    cognition_text = self._fallback_cognition(grounding, answer, question)
+                answer.cognition = cognition_text
+                if cognition_text:
+                    commentary_parts.append(cognition_text)
+                answer.commentary = list(commentary_parts)
+                if cognition_text:
+                    await _emit(emit, RuntimeEvent("commentary", {"text": cognition_text}))
+                material = self._reply_material(
+                    cognition=cognition_text,
+                    question=question,
+                    answer=answer,
+                    grounding=grounding,
+                    reference_blocks=reference_blocks,
+                    profile_note=profile_note,
                 )
-            if not final_text:
-                answer.incomplete = True
-                _logger.warning(
-                    "empty final answer: finish_reason=%s reasoning_chars=%d",
-                    last_finish_reason,
-                    len(last_reasoning),
-                )
-                if last_finish_reason == "length":
-                    final_text = (
-                        "模型把输出额度用在了思考过程上，没有留下最终答案。"
-                        "查阅过程已保留，可以恢复问题后重试，或在「模型设置」换用非思考模型。"
+                try:
+                    final_text = await self._run_reply_phase(
+                        reply_prior=reply_prior,
+                        question=question,
+                        material=material,
+                        emit=emit,
+                        answer=answer,
                     )
-                else:
-                    final_text = (
-                        "本次运行主动配置了模型轮次上限，分析尚未完成。"
-                        if self.config.max_model_turns > 0
-                        and turn >= self.config.max_model_turns
-                        and calls
-                        else "模型没有返回可显示的最终答案。查阅过程已保留，可以恢复问题后重试。"
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 —— 回复失败保留第一阶段材料
+                    _logger.warning(
+                        "reply stage failed: %s: %s", type(exc).__name__, str(exc)[:200]
                     )
+                    final_text = ""
+                    answer.incomplete = True
+                    answer.knowledge_error = answer.knowledge_error or "回复阶段生成失败。"
+                if not final_text:
+                    answer.incomplete = True
+                    final_text = "项目查阅已完成，但回复阶段没有生成有效回答；可以稍后重试回复。"
+                answer.raw_text = final_text
+            else:
+                if not final_text and commentary_parts:
+                    final_text = merge_answer_body(commentary_parts, "")
+                answer.commentary = list(commentary_parts)
+                answer.raw_text = merge_answer_body(commentary_parts, final_text)
+                if not final_text and answer.execution:
+                    final_text = (
+                        "执行计划已准备好。批准前不会改动任何代码；确认后会在隔离分支上执行，"
+                        "完成后由你验收合入。"
+                    )
+                if not final_text:
+                    answer.incomplete = True
+                    _logger.warning(
+                        "empty final answer: finish_reason=%s reasoning_chars=%d",
+                        last_finish_reason,
+                        len(last_reasoning),
+                    )
+                    if last_finish_reason == "length":
+                        final_text = (
+                            "模型把输出额度用在了思考过程上，没有留下最终答案。"
+                            "查阅过程已保留，可以恢复问题后重试，或在「模型设置」换用非思考模型。"
+                        )
+                    else:
+                        final_text = (
+                            "本次运行主动配置了模型轮次上限，分析尚未完成。"
+                            if self.config.max_model_turns > 0
+                            and turn >= self.config.max_model_turns
+                            and calls
+                            else "模型没有返回可显示的最终答案。查阅过程已保留，可以恢复问题后重试。"
+                        )
 
             split = split_answer(final_text, grounding)
             answer.text = split.text
@@ -744,6 +816,8 @@ class AgentRuntime:
                         "reading_status": answer.reading_status,
                         "knowledge_error": answer.knowledge_error,
                         "commentary": answer.commentary,
+                        "cognition": answer.cognition,
+                        "reply_model_id": answer.reply_model_id,
                         "facts": answer.facts,
                         "inferences": answer.inferences,
                         "citations": _citations_payload(answer),
@@ -1158,6 +1232,12 @@ class AgentRuntime:
         finishing: bool = False,
         has_body: bool = False,
         previous: str = "",
+        provider: Any = None,
+        system: str | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        stream: bool = True,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> tuple[str, list[ToolCall], str, str | None]:
         """转发去重后的增量，同时保留流末原因、思考内容和工具请求。"""
         prefix = ContinuationPrefix(previous)
@@ -1166,13 +1246,17 @@ class AgentRuntime:
         calls: list[ToolCall] = []
         reasoning_parts: list[str] = []
         started = False
-        async for chunk in self.provider.stream_with_tools(
-            SYSTEM_PROMPT,
+        chosen_provider = provider or self.provider
+        chosen_system = system or COGNITION_SYSTEM_PROMPT
+        tool_schemas = tools if tools is not None else ([] if finishing else self.registry.schemas())
+        extra: dict[str, Any] = {"tool_choice": "none"} if finishing and tools is None else {}
+        async for chunk in chosen_provider.stream_with_tools(
+            chosen_system,
             messages,
-            [] if finishing else self.registry.schemas(),
-            max_tokens=self.config.max_tokens,
-            temperature=self.config.temperature,
-            **({"tool_choice": "none"} if finishing else {}),
+            tool_schemas,
+            max_tokens=max_tokens if max_tokens is not None else self.config.max_tokens,
+            temperature=temperature if temperature is not None else self.config.temperature,
+            **extra,
         ):
             reasoning = getattr(chunk, "reasoning_content", "")
             if reasoning:
@@ -1181,18 +1265,168 @@ class AgentRuntime:
                 reason = chunk.finish_reason
             delta = prefix.feed(chunk.text)
             if delta:
-                if not started and has_body:
+                if stream and not started and has_body:
                     await _emit(emit, RuntimeEvent("delta", {"text": "\n\n"}))
                 started = True
                 text_parts.append(delta)
-                await _emit(emit, RuntimeEvent("delta", {"text": delta}))
+                if stream:
+                    await _emit(emit, RuntimeEvent("delta", {"text": delta}))
             if chunk.tool_calls:
                 calls = chunk.tool_calls
         tail = prefix.finish()
         if tail:
             text_parts.append(tail)
-            await _emit(emit, RuntimeEvent("delta", {"text": tail}))
+            if stream:
+                await _emit(emit, RuntimeEvent("delta", {"text": tail}))
         return "".join(text_parts), calls, "".join(reasoning_parts), reason
+
+    async def _run_reply_phase(
+        self,
+        *,
+        reply_prior: list[dict[str, Any]],
+        question: str,
+        material: str,
+        emit: Emit | None,
+        answer: Answer,
+    ) -> str:
+        """第二阶段：独立系统提示词、独立上下文、无工具，流式生成正式回答。"""
+        provider = self.reply_provider or self.provider
+        answer.reply_model_id = str(getattr(provider, "model_id", ""))
+        budget = self.budget
+        goal = reply_goal(question, material, budget)
+        messages, _ = assemble_reply(reply_prior, question, material, budget)
+        temperature = self.config.reply_temperature
+        max_tokens = self.config.reply_max_tokens or self.config.max_tokens
+        partial = ""
+        continuation = 0
+        while True:
+            text, calls, reasoning, reason = await self._one_turn(
+                messages,
+                emit,
+                finishing=False,
+                has_body=bool(partial),
+                previous=partial,
+                provider=provider,
+                system=REPLY_SYSTEM_PROMPT,
+                tools=[],
+                stream=True,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            if reason == "length" and continuation < 2:
+                partial += text
+                continuation += 1
+                next_messages = continuation_messages(reply_prior, [], goal, partial, budget)
+                if not next_messages:
+                    break
+                messages = next_messages
+                continue
+            return partial + text
+
+    def _fallback_cognition(self, grounding: Grounding, answer: Answer, question: str) -> str:
+        """认知阶段没有正文时，用已收集的结构化材料组成最小交接内容。"""
+        lines = [f"用户问题：{question}"]
+        citations = grounding.citations()
+        if citations:
+            lines.append("已查阅的项目位置：")
+            for item in citations[:8]:
+                lines.append(
+                    f"- [{item.path}:{item.lineno}]"
+                    + (f" {item.qualname}" if item.qualname else "")
+                )
+        if answer.knowledge_sources:
+            lines.append("已读取的知识资料：" + "、".join(
+                str((s.get("target") or {}).get("title") or "")
+                for s in answer.knowledge_sources
+                if isinstance(s, dict)
+            ))
+        if answer.web_sources:
+            lines.append("已查阅的网页：" + "、".join(
+                str(w.get("title") or w.get("url") or "")
+                for w in answer.web_sources
+                if isinstance(w, dict)
+            ))
+        if answer.execution:
+            lines.append("已生成开发执行计划：" + str(answer.execution.get("intent") or ""))
+        lines.append("认知阶段没有生成额外总结，请仅基于以上已取得材料回答；不要编造未取得的事实。")
+        return "\n".join(lines)
+
+    def _reply_material(
+        self,
+        *,
+        cognition: str,
+        question: str,
+        answer: Answer,
+        grounding: Grounding,
+        reference_blocks: list[str],
+        profile_note: str,
+    ) -> str:
+        """把第一阶段认知正文与运行时收集的结构化来源整理成回复材料。"""
+        parts: list[str] = []
+        content = cognition.strip()
+        if content:
+            parts.append("【认知正文】\n" + content)
+        if reference_blocks:
+            parts.append("【显式参考资料】\n" + "\n\n".join(reference_blocks))
+        if profile_note.strip():
+            parts.append("【用户背景参考】\n" + profile_note.strip())
+        citations = grounding.citations()
+        if citations:
+            evidence_by_loc: dict[tuple[str, int], str] = {}
+            for item in answer.evidence:
+                if isinstance(item, dict) and item.get("path") and item.get("lineno"):
+                    evidence_by_loc[(str(item["path"]), int(item["lineno"]))] = str(
+                        item.get("snippet") or ""
+                    )
+            rows = []
+            for item in citations[:20]:
+                snippet = (item.snippet or evidence_by_loc.get((item.path, item.lineno), "")).strip()
+                rows.append(
+                    f"- [{item.path}:{item.lineno}]"
+                    + (f" {item.qualname}" if item.qualname else "")
+                    + (f"：{snippet[:180]}" if snippet else "")
+                )
+            parts.append("【项目来源（可引用）】\n" + "\n".join(rows))
+        if answer.knowledge_sources:
+            rows = []
+            for source in answer.knowledge_sources:
+                target = source.get("target") if isinstance(source, dict) else None
+                if not isinstance(target, dict):
+                    continue
+                rows.append(
+                    f"- {target.get('title') or ''} {target.get('href') or ''}"
+                    + (f"（章节：{target.get('section_title')}）" if target.get("section_title") else "")
+                )
+            if rows:
+                parts.append("【知识资料】\n" + "\n".join(dict.fromkeys(rows)))
+        if answer.web_sources:
+            rows = [
+                f"- {w.get('title') or ''} {w.get('url') or ''}".strip()
+                for w in answer.web_sources[:8]
+                if isinstance(w, dict)
+            ]
+            if rows:
+                parts.append("【外部资料】\n" + "\n".join(rows))
+        task_rows = []
+        if answer.learning_entries:
+            for entry in answer.learning_entries[:4]:
+                if isinstance(entry, dict) and entry.get("topic_id"):
+                    task_rows.append(
+                        f"- 已保存知识专题《{entry.get('title') or entry.get('topic_id')}》："
+                        f"/learn/{entry.get('topic_id')}"
+                    )
+        if answer.execution:
+            exec_plan = answer.execution
+            task_rows.append(
+                f"- 待批准执行计划：{exec_plan.get('intent') or ''}；"
+                f"涉及文件：{'、'.join(exec_plan.get('files') or []) or '未列出'}"
+            )
+        if task_rows:
+            parts.append("【任务结果】\n" + "\n".join(dict.fromkeys(task_rows)))
+        if not citations and not answer.knowledge_sources and not answer.web_sources:
+            parts.append("【重要缺口】\n本轮没有取得可引用的项目代码、知识资料或网页来源。")
+        material = "\n\n".join(parts) if parts else cognition
+        return truncate_bytes(material, max(2000, self.budget.max_message_bytes - 500))[0]
 
 
 # ── 消息构造 ──────────────────────────────────────────────────
