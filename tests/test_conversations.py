@@ -174,3 +174,45 @@ def test_utf16_selection_does_not_split_emoji():
         utf16_slice("前😀后", 1, 2)
     with pytest.raises(SelectionError):
         utf16_slice("abc", 0, 9)
+
+
+def test_turn_read_falls_back_to_live_execution_state(repository) -> None:
+    """历史回合里存的 execution 快照落后于 execution_task 时，读取以任务表为准（请求 0033）。"""
+    import json as _json
+
+    pid = 1
+    repository.create(pid, "c-exec")
+    repository.conn.execute(
+        "INSERT INTO conversation_turn(project_id, conversation_id, request_id, question,"
+        " answer_json, status) VALUES (?, ?, ?, ?, ?, 'completed')",
+        (
+            pid,
+            "c-exec",
+            "r1",
+            "改 app",
+            _json.dumps(
+                {
+                    "text": "等待批准",
+                    "execution": {
+                        "task_id": "exec-live",
+                        "status": "planned",
+                        "plan": {"intent": "x", "files": [], "approach": "", "risks": []},
+                        "progress": [],
+                        "diff_summary": None,
+                        "change_card": None,
+                        "summary": "",
+                        "error": None,
+                    },
+                }
+            ),
+        ),
+    )
+    repository.conn.execute(
+        "INSERT INTO execution_task(id, project_id, question, plan_json, status, driver, result_json) "
+        "VALUES ('exec-live', ?, '改 app', '{}', 'merged', 'claude-code', '{\"summary\": \"done\"}')",
+        (pid,),
+    )
+    repository.conn.commit()
+    turn = repository.turn(pid, "c-exec", "r1")
+    assert turn["answer"]["execution"]["status"] == "merged"
+    assert turn["answer"]["execution"]["summary"] == "done"

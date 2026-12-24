@@ -244,3 +244,195 @@ def test_dev_task_hint_skips_questions(question: str) -> None:
     from codeinsight.execution.planner import dev_task_hint
 
     assert dev_task_hint(question) == ""
+
+
+# ─── 回合回写与执行事实（请求 0033）───────────────────────────
+
+
+def _seed_turn_with_execution(data: Path, project_id: int, task_id: str, cid: str) -> None:
+    import json as _json
+
+    conn = open_sqlite(db_path(data), row_factory=True)
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO conversation(project_id, id, title) VALUES (?, ?, ?)",
+            (project_id, cid, "执行测试"),
+        )
+        conn.execute(
+            "INSERT INTO conversation_turn(project_id, conversation_id, request_id, question,"
+            " answer_json, status) VALUES (?, ?, ?, ?, ?, 'completed')",
+            (
+                project_id,
+                cid,
+                "req-1",
+                "改 app",
+                _json.dumps(
+                    {
+                        "text": "计划已准备好，等待批准。",
+                        "execution": {
+                            "task_id": task_id,
+                            "status": "planned",
+                            "plan": {"intent": "x", "files": [], "approach": "", "risks": []},
+                            "progress": [],
+                            "diff_summary": None,
+                            "change_card": None,
+                            "summary": "",
+                            "error": None,
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _turn_answer(data: Path, cid: str) -> dict:
+    import json as _json
+
+    conn = open_sqlite(db_path(data), row_factory=True)
+    try:
+        row = conn.execute(
+            "SELECT answer_json FROM conversation_turn WHERE conversation_id=? AND request_id='req-1'",
+            (cid,),
+        ).fetchone()
+        return _json.loads(row[0])
+    finally:
+        conn.close()
+
+
+def test_execution_state_is_written_back_to_conversation_turn(
+    mini_repo_indexed: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """approve/review/merged 每次迁移都把最新状态写回回合快照，刷新后不再停在 planned。"""
+    _use_fake_driver(monkeypatch, FakeDriver(ok=True))
+    monkeypatch.setattr(settings, "executor_auto_merge", False)
+    pid = mini_repo_indexed["project_id"]
+    row = orchestrator.create_execution(
+        pid,
+        "改 app",
+        {"intent": "x", "files": ["app.py"], "approach": "", "risks": []},
+        conversation_id="conv-exec-sync",
+    )
+    cid = "conv-exec-sync"
+    _seed_turn_with_execution(mini_repo_indexed["data"], pid, row["id"], cid)
+    after = orchestrator.transition(pid, row["id"], "approve")
+    assert after["status"] == "executing"
+    assert _turn_answer(mini_repo_indexed["data"], cid)["execution"]["status"] == "executing"
+
+    _wait_until(lambda: orchestrator.get_execution(pid, row["id"])["status"] == "review")
+    assert _turn_answer(mini_repo_indexed["data"], cid)["execution"]["status"] == "review"
+
+    orchestrator.transition(pid, row["id"], "merge")
+    assert _turn_answer(mini_repo_indexed["data"], cid)["execution"]["status"] == "merged"
+    _wait_until(
+        lambda: "change_card" in (orchestrator.get_execution(pid, row["id"])["result_json"] or ""),
+        timeout=60,
+    )
+
+
+def test_history_includes_execution_facts(
+    mini_repo_indexed: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """模型上下文里的执行回合要带最终状态与改动，而不是只看到'等待批准'。"""
+    from codeinsight.storage.conversations import PersistentConversationStore
+
+    _use_fake_driver(monkeypatch, FakeDriver(ok=True))
+    monkeypatch.setattr(settings, "executor_auto_merge", False)
+    pid = mini_repo_indexed["project_id"]
+    row = orchestrator.create_execution(
+        pid,
+        "改 app",
+        {"intent": "x", "files": ["app.py"], "approach": "", "risks": []},
+        conversation_id="conv-history",
+    )
+    cid = "conv-history"
+    _seed_turn_with_execution(mini_repo_indexed["data"], pid, row["id"], cid)
+    orchestrator.transition(pid, row["id"], "approve")
+    _wait_until(lambda: orchestrator.get_execution(pid, row["id"])["status"] == "review")
+    orchestrator.transition(pid, row["id"], "merge")
+    conn = open_sqlite(db_path(mini_repo_indexed["data"]), row_factory=True)
+    try:
+        history = PersistentConversationStore(conn).history(f"{pid}:{cid}")
+    finally:
+        conn.close()
+    assistant = history[1]["content"]
+    assert "[执行任务事实：" in assistant
+    assert "merged" in assistant and "已合入当前分支" in assistant
+
+
+def test_merge_conflict_lists_dirty_paths(
+    mini_repo_indexed: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """409 文案要指出到底哪些路径脏了，避免黑箱阻塞（请求 0033）。"""
+    _use_fake_driver(monkeypatch, FakeDriver(ok=True))
+    monkeypatch.setattr(settings, "executor_auto_merge", False)
+    pid = mini_repo_indexed["project_id"]
+    row = orchestrator.create_execution(
+        pid, "q", {"intent": "", "files": [], "approach": "", "risks": []}, None
+    )
+    orchestrator.transition(pid, row["id"], "approve")
+    _wait_until(lambda: orchestrator.get_execution(pid, row["id"])["status"] == "review")
+    (mini_repo_indexed["repo"] / "draft.txt").write_text("wip", encoding="utf-8")
+    with pytest.raises(orchestrator.TransitionError) as exc:
+        orchestrator.transition(pid, row["id"], "merge")
+    assert exc.value.status_code == 409
+    assert "draft.txt" in str(exc.value)
+    (mini_repo_indexed["repo"] / "draft.txt").unlink()
+
+
+def test_merge_refreshes_exploration_pointer(
+    mini_repo_indexed: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """合并后的索引推进后，会话探索脉络指针要追平，否则被判 stale 清空。"""
+    import json as _json
+
+    _use_fake_driver(monkeypatch, FakeDriver(ok=True))
+    monkeypatch.setattr(settings, "executor_auto_merge", False)
+    pid = mini_repo_indexed["project_id"]
+    cid = "conv-explore"
+    conn = open_sqlite(db_path(mini_repo_indexed["data"]), row_factory=True)
+    conn.execute(
+        "INSERT OR IGNORE INTO conversation(project_id, id, title, exploration_json) VALUES (?, ?, ?, ?)",
+        (
+            pid,
+            cid,
+            "探索",
+            _json.dumps(
+                {"current_question": "q", "items": [{"text": "t"}], "head_commit": "old", "index_epoch": 1}
+            ),
+        ),
+    )
+    conn.commit()
+    conn.close()
+    row = orchestrator.create_execution(
+        pid,
+        "改 app",
+        {"intent": "x", "files": ["app.py"], "approach": "", "risks": []},
+        conversation_id=cid,
+    )
+    orchestrator.transition(pid, row["id"], "approve")
+    _wait_until(lambda: orchestrator.get_execution(pid, row["id"])["status"] == "review")
+    orchestrator.transition(pid, row["id"], "merge")
+    _wait_until(
+        lambda: orchestrator.get_execution(pid, row["id"])["worktree_path"]
+        and not Path(orchestrator.get_execution(pid, row["id"])["worktree_path"]).exists(),
+        timeout=60,
+    )
+    conn = open_sqlite(db_path(mini_repo_indexed["data"]), row_factory=True)
+    try:
+        state = _json.loads(
+            conn.execute(
+                "SELECT exploration_json FROM conversation WHERE project_id=? AND id=?",
+                (pid, cid),
+            ).fetchone()[0]
+        )
+        head = conn.execute(
+            "SELECT head_commit, index_epoch FROM repo_state WHERE project_id=?", (pid,)
+        ).fetchone()
+    finally:
+        conn.close()
+    assert state["head_commit"] == head[0] and state["index_epoch"] == head[1]
+    assert state["items"] == [{"text": "t"}]

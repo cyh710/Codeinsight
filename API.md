@@ -1308,7 +1308,8 @@ answer 不带 `execution` 字段——不报错不白屏。
 ```
 
 - `status`：`planned → executing → review → merged`；拒绝/放弃/失败为终态
-  `rejected / aborted / failed`。
+  `rejected / aborted / failed`。`auto_merge_note` 可选：执行完成进入 review 后未能自动合入的原因
+  （计划未列文件、改动越界、工作区不干净或合入失败），此时仍停在 review 等待人工确认。
 - 识别误判：前端提供"转为普通问答"（原问题重发，不带执行语义）。
 - 输入区提供手动"开发"开关（`dev_mode`）：开启后本轮不依赖措辞命中，强制以开发任务处理——
   模型未调用 `propose_execution` 时，服务端用原问题与已读证据中的文件路径兜底创建 `planned`

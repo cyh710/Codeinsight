@@ -145,3 +145,54 @@ def test_restart_marks_interrupted_auto_run_failed(data_dir: Path, repo: Path) -
     assert row["finished_at"] is not None and row["ok"] == 0
     assert "重启" in json.loads(row["stats_json"])["error"]
     conn.close()
+
+
+def test_execution_in_progress_skips_auto_refresh(data_dir: Path, repo: Path) -> None:
+    """有未收束的执行任务时自动索引让路，避免与执行收尾并发发布（请求 0033）。"""
+    reset_auto_index_state()
+    db = db_path(data_dir)
+    index_project(db, root=repo, name="demo")
+    project_id, first_head, _ = _state(db, "demo")
+    (repo / "pkg" / "core.py").write_text(_core(5), encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "v5")
+    conn = open_sqlite(db, row_factory=True)
+    conn.execute(
+        "INSERT INTO execution_task(id, project_id, question, plan_json, status, driver, result_json) "
+        "VALUES('exec-busy', ?, '改', '{}', 'review', 'claude-code', '{}')",
+        (project_id,),
+    )
+    conn.commit()
+    assert asyncio.run(refresh_stale_projects()) == []
+    conn.execute("DELETE FROM execution_task WHERE id='exec-busy'")
+    conn.commit()
+    conn.close()
+    assert asyncio.run(refresh_stale_projects()) == [project_id]
+    _, head, _ = _state(db, "demo")
+    assert head != first_head
+
+
+def test_base_commit_ignores_concurrent_failed_run(data_dir: Path, repo: Path) -> None:
+    """构建前的基准取自 repo_state，不被并发插入的失败 index_run 干扰（请求 0033）。"""
+    db = db_path(data_dir)
+    index_project(db, root=repo, name="demo")
+    project_id, first_head, _ = _state(db, "demo")
+    (repo / "pkg" / "core.py").write_text(_core(9), encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "v9")
+    conn = open_sqlite(db, row_factory=True)
+    conn.execute(
+        "INSERT INTO index_run(project_id, head_commit, mode, started_at, finished_at, ok, stats_json) "
+        "VALUES (?, '', 'incremental', datetime('now'), datetime('now'), 0, '{}')",
+        (project_id,),
+    )
+    conn.commit()
+    conn.close()
+    index_project(db, root=repo, name="demo", incremental=True)
+    conn = open_sqlite(db, row_factory=True)
+    run = conn.execute(
+        "SELECT base_commit FROM index_run WHERE project_id=? ORDER BY id DESC LIMIT 1",
+        (project_id,),
+    ).fetchone()
+    conn.close()
+    assert run["base_commit"] == first_head
