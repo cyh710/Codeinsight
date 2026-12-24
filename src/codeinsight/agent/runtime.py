@@ -31,7 +31,8 @@ from codeinsight.agent.context import (
     assemble,
     assemble_reply,
     message_bytes,
-    reply_goal,
+    reply_background,
+    reply_question,
     truncate_bytes,
 )
 from codeinsight.agent.continuation import ContinuationPrefix, continuation_messages
@@ -1293,7 +1294,8 @@ class AgentRuntime:
         provider = self.reply_provider or self.provider
         answer.reply_model_id = str(getattr(provider, "model_id", ""))
         budget = self.budget
-        goal = reply_goal(question, material, budget)
+        background = reply_background(material, budget)
+        goal = reply_question(question, budget)
         messages, _ = assemble_reply(reply_prior, question, material, budget)
         temperature = self.config.reply_temperature
         max_tokens = self.config.reply_max_tokens or self.config.max_tokens
@@ -1316,7 +1318,10 @@ class AgentRuntime:
             if reason == "length" and continuation < 2:
                 partial += text
                 continuation += 1
-                next_messages = continuation_messages(reply_prior, [], goal, partial, budget)
+                continuation_prior = ([background] if background else []) + list(reply_prior)
+                next_messages = continuation_messages(
+                    continuation_prior, [], goal, partial, budget
+                )
                 if not next_messages:
                     break
                 messages = next_messages
@@ -1361,31 +1366,22 @@ class AgentRuntime:
         reference_blocks: list[str],
         profile_note: str,
     ) -> str:
-        """把第一阶段认知正文与运行时收集的结构化来源整理成回复材料。"""
+        """把结构化认知正文与运行时收集的来源分开整理成背景材料。"""
         parts: list[str] = []
-        content = cognition.strip()
+        content = _render_cognition(cognition)
         if content:
-            parts.append("【认知正文】\n" + content)
+            parts.append(content)
         if reference_blocks:
             parts.append("【显式参考资料】\n" + "\n\n".join(reference_blocks))
         if profile_note.strip():
             parts.append("【用户背景参考】\n" + profile_note.strip())
-        citations = grounding.citations()
+        citations = _unique_sources(grounding.citations())
         if citations:
-            evidence_by_loc: dict[tuple[str, int], str] = {}
-            for item in answer.evidence:
-                if isinstance(item, dict) and item.get("path") and item.get("lineno"):
-                    evidence_by_loc[(str(item["path"]), int(item["lineno"]))] = str(
-                        item.get("snippet") or ""
-                    )
-            rows = []
-            for item in citations[:20]:
-                snippet = (item.snippet or evidence_by_loc.get((item.path, item.lineno), "")).strip()
-                rows.append(
-                    f"- [{item.path}:{item.lineno}]"
-                    + (f" {item.qualname}" if item.qualname else "")
-                    + (f"：{snippet[:180]}" if snippet else "")
-                )
+            rows = [
+                f"- [{item.path}:{item.lineno}]"
+                + (f" {item.qualname}" if item.qualname else "")
+                for item in citations[:20]
+            ]
             parts.append("【项目来源（可引用）】\n" + "\n".join(rows))
         if answer.knowledge_sources:
             rows = []
@@ -1427,6 +1423,105 @@ class AgentRuntime:
             parts.append("【重要缺口】\n本轮没有取得可引用的项目代码、知识资料或网页来源。")
         material = "\n\n".join(parts) if parts else cognition
         return truncate_bytes(material, max(2000, self.budget.max_message_bytes - 500))[0]
+
+
+# ── 第二阶段认知交接整理 ──────────────────────────────────────
+
+_COGNITION_LABELS = (
+    ("intent", "用户关注"),
+    ("facts", "相关事实"),
+    ("mechanisms", "关键机制"),
+    ("relationships", "模块关系"),
+    ("important_constraints", "重要约束"),
+    ("details", "必要细节"),
+)
+
+
+def _cognition_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (int, float, bool)):
+        return str(value)
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return str(value).strip()
+
+
+def _parse_cognition(text: str) -> dict[str, Any] | None:
+    """解析第一阶段的结构化交接；旧式自由文本返回 None 由原文兜底。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    candidates = [raw]
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if len(lines) >= 2 and lines[-1].strip() == "```":
+            candidates.append("\n".join(lines[1:-1]).strip())
+    start, end = raw.find("{"), raw.rfind("}")
+    if start != -1 and end > start:
+        candidates.append(raw[start : end + 1])
+
+    for candidate in candidates:
+        try:
+            payload = json.loads(candidate)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        parsed: dict[str, Any] = {}
+        for key, _label in _COGNITION_LABELS:
+            if key not in payload:
+                continue
+            value = payload.get(key)
+            if key == "intent":
+                if isinstance(value, list):
+                    value = "；".join(
+                        part for part in (_cognition_value(item) for item in value) if part
+                    )
+                else:
+                    value = _cognition_value(value)
+                if value.strip():
+                    parsed["intent"] = value.strip()
+                continue
+            if isinstance(value, list):
+                items = [part for part in (_cognition_value(item) for item in value) if part]
+            else:
+                item = _cognition_value(value)
+                items = [item] if item else []
+            if items:
+                parsed[key] = items
+        if parsed:
+            return parsed
+    return None
+
+
+def _render_cognition(cognition: str) -> str:
+    parsed = _parse_cognition(cognition)
+    if parsed is None:
+        content = str(cognition or "").strip()
+        return "【认知材料】\n" + content if content else ""
+    parts: list[str] = []
+    for key, label in _COGNITION_LABELS:
+        value = parsed.get(key)
+        if not value:
+            continue
+        if key == "intent":
+            parts.append(f"【{label}】\n{value}")
+            continue
+        parts.append(f"【{label}】\n" + "\n".join(f"- {item}" for item in value))
+    return "\n\n".join(parts)
+
+
+def _unique_sources(citations: list[Any]) -> list[Any]:
+    """按文件位置合并重复来源，背景材料只保留位置与符号，不重复贴源码片段。"""
+    seen: dict[tuple[str, int], Any] = {}
+    for item in citations:
+        key = (item.path, item.lineno)
+        current = seen.get(key)
+        if current is None or (not current.qualname and item.qualname):
+            seen[key] = item
+    return list(seen.values())
 
 
 # ── 消息构造 ──────────────────────────────────────────────────
