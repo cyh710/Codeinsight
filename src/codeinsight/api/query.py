@@ -57,6 +57,8 @@ class QueryBody(BaseModel):
     action_origin: dict[str, Any] | None = None
     web_enabled: bool | None = None
     """输入区联网开关；缺省按本地联网设置，false 时本次不注册联网工具。"""
+    dev_mode: bool = False
+    """输入区开发模式开关；true 时本轮强制生成待批准的执行任务（执行器不可用时说明限制）。"""
 
 
 def _open_session(project_id: int, *, web_enabled: bool | None = None) -> AgentSession:
@@ -199,6 +201,7 @@ async def _run_persisted(session, body, cid, rid, emit=None):
                 if body.reading_context is not None
                 else {}
             ),
+            dev_mode=bool(getattr(body, "dev_mode", False)),
             emit=persist,
         )
         if answer.error is None:

@@ -436,3 +436,125 @@ def test_dev_task_hint_reaches_model_for_modification_request(mini: dict) -> Non
     )
     normal_user = next(m["content"] for m in normal.calls[0] if m["role"] == "user")
     assert "propose_execution" not in normal_user
+
+
+# ─── 输入区开发模式（dev_mode）────────────────────────────────
+
+
+class _ReadTool:
+    name = "read_file"
+    description = "读文件"
+    parameters: dict = {}
+    mutating = False
+
+    async def run(self, arguments, ctx):
+        from codeinsight.agent.tool import ToolResult
+
+        return ToolResult(
+            content="print('v1')",
+            data={
+                "citations": [
+                    {
+                        "path": "app.py",
+                        "lineno": 1,
+                        "end_lineno": 1,
+                        "qualname": "app.main",
+                        "snippet": "print('v1')",
+                        "source_kind": "workspace",
+                    }
+                ],
+            },
+        )
+
+
+def test_dev_mode_creates_planned_task_without_tool_call(mini: dict) -> None:
+    """dev_mode=True：模型未调用 propose_execution 也强制出计划卡，并带上已读证据文件。"""
+    provider = FakeProvider(
+        [
+            _tool_turn(ToolCall(id="c1", name="read_file", arguments={"path": "app.py"})),
+            [StreamChunk(text="已查看代码，准备给出方案。", finish_reason="stop")],
+        ]
+    )
+    runtime = AgentRuntime(
+        provider=provider,
+        registry=ToolRegistry([_ReadTool()]),
+        repo_root=str(mini["repo"]),
+        config=RuntimeConfig(max_model_turns=3),
+    )
+    events: list = []
+    answer = asyncio.run(
+        _collect(
+            events,
+            runtime,
+            project_id=mini["pid"],
+            question="这个项目的入口想改一下，先出个方案",
+            dev_mode=True,
+        )
+    )
+    assert answer.execution is not None
+    assert answer.execution["status"] == "planned"
+    assert "app.py" in answer.execution["plan"]["files"]
+    assert _execution_count(mini) == 1
+    # 首轮用户消息里注入了开发模式的强制指令。
+    first_user = next(m["content"] for m in provider.calls[0] if m["role"] == "user")
+    assert "开发模式已开启" in first_user
+    payload = next(e.data for e in events if e.type == "answer")
+    assert payload["execution"]["status"] == "planned"
+
+
+def test_dev_mode_falls_back_when_executor_unavailable(
+    mini: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """dev_mode=True 但执行器关闭：不建任务、不报错，回答不声称已执行。"""
+    monkeypatch.setattr(settings, "executor", "off")
+    provider = FakeProvider(
+        [[StreamChunk(text="当前项目未启用执行器，无法创建执行任务。", finish_reason="stop")]]
+    )
+    runtime = AgentRuntime(
+        provider=provider,
+        registry=ToolRegistry([FakeSearchTool()]),
+        repo_root=str(mini["repo"]),
+        config=RuntimeConfig(max_model_turns=1),
+    )
+    events: list = []
+    answer = asyncio.run(
+        _collect(
+            events,
+            runtime,
+            project_id=mini["pid"],
+            question="帮我加一个功能",
+            dev_mode=True,
+        )
+    )
+    assert answer.execution is None
+    assert _execution_count(mini) == 0
+    first_user = next(m["content"] for m in provider.calls[0] if m["role"] == "user")
+    assert "无法创建执行任务" in first_user
+
+
+def test_query_endpoint_passes_dev_mode(mini: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HTTP /query 接受 dev_mode 并落到运行时的强制计划路径。"""
+    from codeinsight.api import query as query_module
+    from codeinsight.api.app import create_app
+
+    class Provider:
+        model_id = "dev-mode-test"
+
+        async def stream_with_tools(self, system, messages, tools, **kwargs):
+            yield StreamChunk(text="已收到。", finish_reason="stop")
+
+    monkeypatch.setattr(query_module, "_PROVIDER_FACTORY", lambda: Provider())
+    with TestClient(create_app()) as client:
+        res = client.post(
+            "/query",
+            json={
+                "project_id": mini["pid"],
+                "question": "请为 app 增加一个入口函数",
+                "dev_mode": True,
+            },
+        )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["execution"] is not None
+    assert body["execution"]["status"] == "planned"
+    assert _execution_count(mini) == 1

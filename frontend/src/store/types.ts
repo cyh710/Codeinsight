@@ -125,10 +125,13 @@ export interface ChatStore {
   /** 输入区联网开关：默认允许主模型按需联网，可手动关闭。 */
   webEnabled: boolean
   setWebEnabled: (value: boolean) => void
+  /** 输入区开发模式开关：开启后本轮强制生成待批准的执行任务（缺省关闭）。 */
+  devMode: boolean
+  setDevMode: (value: boolean) => void
   /** 当前流的中止器（"停止"按钮用）。 */
   _abortController: AbortController | null
 
-  sendMessage: (projectId: number, question: string, options?: { preserveDraft?: boolean; reading?: ReadingContext | null; origin?: import('../api/types').ActionOrigin; webEnabled?: boolean }) => Promise<void>
+  sendMessage: (projectId: number, question: string, options?: { preserveDraft?: boolean; reading?: ReadingContext | null; origin?: import('../api/types').ActionOrigin; webEnabled?: boolean; devMode?: boolean }) => Promise<void>
   stopStreaming: () => void
   reset: () => void
   /**

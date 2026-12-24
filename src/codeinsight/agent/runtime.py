@@ -49,6 +49,15 @@ _logger = logging.getLogger(__name__)
 
 ABSTAIN_TEXT = "在本项目的索引里没有找到与这个问题相关的代码位置。"
 
+_DEV_MODE_HINT = (
+    "开发模式已开启（用户手动开启）：本轮请求必须作为开发任务处理。请先按需阅读相关代码，"
+    "然后调用 propose_execution 提交执行计划；不要只在正文给出改动方案，也不要声称已经执行或修改完成。"
+)
+_DEV_MODE_UNAVAILABLE_HINT = (
+    "用户已开启开发模式，但当前项目无法创建执行任务（执行器未启用或项目不是 git 仓库）。"
+    "请直接说明这一限制，并按普通问答给出修改建议，不要声称已经执行。"
+)
+
 
 @dataclass(frozen=True)
 class RuntimeEvent:
@@ -103,8 +112,13 @@ class AgentRuntime:
         conversation_id: str = "",
         emit: Emit | None = None,
         reading_context: dict[str, Any] | None = None,
+        dev_mode: bool = False,
     ) -> Answer:
-        """每次运行都有独立来源状态，不能跨续聊或并发会话共享。"""
+        """每次运行都有独立来源状态，不能跨续聊或并发会话共享。
+
+        `dev_mode=True` 表示用户在输入区手动开启了开发模式：本轮强制生成
+        待批准的执行任务（模型未调用 propose_execution 时用已读证据兜底）。
+        """
         from codeinsight.agent.source_scope import source_scope
 
         with source_scope():
@@ -114,6 +128,7 @@ class AgentRuntime:
                 conversation_id=conversation_id,
                 emit=emit,
                 reading_context=reading_context,
+                dev_mode=dev_mode,
             )
 
     async def _run_scoped(
@@ -124,6 +139,7 @@ class AgentRuntime:
         conversation_id: str = "",
         emit: Emit | None = None,
         reading_context: dict[str, Any] | None = None,
+        dev_mode: bool = False,
     ) -> Answer:
         delivered: list[str] = []
         outer_emit = emit
@@ -160,7 +176,12 @@ class AgentRuntime:
         session_key = f"{project_id}:{conversation_id}"
         prior = self.store.history(session_key) if conversation_id else []
         goal = {"role": "user", "content": question}
-        if self._execution_available():
+        execution_available = self._execution_available()
+        if dev_mode:
+            # 手动开发模式：不依赖措辞命中，直接注入强制提交计划的指令。
+            instruction = _DEV_MODE_HINT if execution_available else _DEV_MODE_UNAVAILABLE_HINT
+            goal = {"role": "user", "content": goal["content"] + "\n\n" + instruction}
+        elif execution_available:
             from codeinsight.execution.planner import dev_task_hint
 
             hint = dev_task_hint(question)
@@ -652,6 +673,15 @@ class AgentRuntime:
                 answer.incomplete = True
                 final_text = merge_answer_body(body_parts, "")
 
+            if dev_mode and answer.execution is None and self._execution_available():
+                # 手动开发模式的强制兜底：模型没调用 propose_execution 也要出计划卡。
+                answer.execution = self._force_execution_plan(
+                    project_id=project_id,
+                    question=question,
+                    conversation_id=conversation_id,
+                    answer=answer,
+                )
+
             answer.raw_text = final_text
             if not final_text and answer.execution:
                 final_text = (
@@ -1135,9 +1165,7 @@ class AgentRuntime:
         from codeinsight.execution import orchestrator
 
         try:
-            row = orchestrator.create_execution(
-                project_id, question, plan, conversation_id or None
-            )
+            row = orchestrator.create_execution(project_id, question, plan, conversation_id or None)
         except Exception as exc:  # noqa: BLE001 —— 建任务失败不能毁掉本次回答
             _logger.warning("create execution failed: %s: %s", type(exc).__name__, exc)
             return ToolResult(
@@ -1153,6 +1181,42 @@ class AgentRuntime:
             data={**result.data, "execution": answer.execution},
             truncated=result.truncated,
         )
+
+    def _force_execution_plan(
+        self,
+        *,
+        project_id: int,
+        question: str,
+        conversation_id: str,
+        answer: Answer,
+    ) -> dict[str, Any] | None:
+        """开发模式兜底：模型未调用 propose_execution 时，用原问题与已读证据建计划。"""
+        from codeinsight.execution import orchestrator
+        from codeinsight.execution.planner import normalize_plan
+
+        files: list[str] = []
+        for item in [*answer.evidence, *answer.citations]:
+            path = item.get("path") if isinstance(item, dict) else None
+            if isinstance(path, str) and path.strip():
+                normalized = path.replace("\\", "/")
+                if normalized not in files:
+                    files.append(normalized)
+        plan = normalize_plan(
+            {
+                "intent": question.strip()[:300],
+                "files": files[:12],
+                "approach": "用户已开启开发模式：由外部执行 agent 在隔离分支按需求实现并提交，"
+                "完成后供用户验收合入。",
+                "risks": ["开发模式为手动强制提交，模型未给出详细实施步骤；请验收 diff 后再合入。"],
+            },
+            question,
+        )
+        try:
+            row = orchestrator.create_execution(project_id, question, plan, conversation_id or None)
+        except Exception as exc:  # noqa: BLE001 —— 建任务失败不能毁掉本次回答
+            _logger.warning("force execution failed: %s: %s", type(exc).__name__, exc)
+            return None
+        return orchestrator.execution_public(row)
 
     def _execution_available(self) -> bool:
         """执行器可用性（契约 §16.1）：驱动器在、命令可寻、仓库是 git。"""

@@ -588,6 +588,8 @@ export interface QueryRequest {
   reading_context?: ReadingContext
   /** 输入区联网开关；false 时本次不注册联网工具，缺省按本地联网设置。 */
   web_enabled?: boolean
+  /** 输入区开发模式开关；true 时本轮强制生成待批准的执行任务。 */
+  dev_mode?: boolean
 }
 
 /** `POST /query` 响应（契约 §8.1）。 */
