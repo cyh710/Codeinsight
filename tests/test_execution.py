@@ -323,3 +323,26 @@ def test_auto_merge_disabled_keeps_manual_review_flow(
         lambda: not Path(orchestrator.get_execution(pid, tid)["worktree_path"]).exists(),
         timeout=60,
     )
+
+
+# ─── 权限与诊断（请求 0033）───────────────────────────────────
+
+
+def test_claude_driver_argv_allows_commands_but_blocks_push() -> None:
+    """无头执行必须能跑测试与提交：bypassPermissions + 禁用 push。"""
+    driver = ClaudeCodeDriver(command="claude")
+    argv = driver._argv("修 bug")
+    assert argv[:2] == ["claude", "-p"]
+    assert "bypassPermissions" in argv and "acceptEdits" not in argv
+    assert "--disallowedTools" in argv
+    assert "Bash(git push:*)" in argv
+
+
+def test_dirty_paths_lists_tracked_and_untracked_entries(user_repo: Path) -> None:
+    assert worktree.dirty_paths(user_repo) == []
+    (user_repo / "draft.txt").write_text("wip\n", encoding="utf-8")
+    (user_repo / "app.py").write_text("print('changed')\n", encoding="utf-8")
+    entries = worktree.dirty_paths(user_repo)
+    joined = " ".join(entries)
+    assert "draft.txt" in joined and "app.py" in joined
+    assert worktree.repo_is_clean(user_repo) is False

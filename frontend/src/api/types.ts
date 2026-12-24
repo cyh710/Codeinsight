@@ -970,6 +970,8 @@ export interface ExecutionMetadata {
   diff_summary: DiffSummary | null
   change_card: ChangeLearningCard | null
   summary: string
+  /** 自动合入停在 review 时的降级原因（计划外改动/工作区不干净/合入失败）。 */
+  auto_merge_note?: string | null
   error?: string | null
 }
 

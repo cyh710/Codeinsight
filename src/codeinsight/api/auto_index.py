@@ -65,6 +65,14 @@ def _candidates(path: Path) -> list[dict[str, Any]]:
                     (project_id,),
                 ).fetchone():
                     continue
+                # 有未收束的执行任务（待批准/执行中/待验收）时让路：
+                # 执行收尾会自己走增量索引，两边并发会踩发布校验（请求 0033）。
+                if conn.execute(
+                    "SELECT 1 FROM execution_task WHERE project_id = ? "
+                    "AND status IN ('planned', 'executing', 'review') LIMIT 1",
+                    (project_id,),
+                ).fetchone():
+                    continue
                 candidates.append(item)
             return candidates
     except sqlite3.Error:
@@ -121,9 +129,7 @@ def _mark_failed(conn: sqlite3.Connection, project_id: int, run_id: int, exc: Ex
     conn.commit()
 
 
-def _advance_unchanged(
-    project_id: int, plan: IncrementalPlan, run_id: int, old_head: str
-) -> bool:
+def _advance_unchanged(project_id: int, plan: IncrementalPlan, run_id: int, old_head: str) -> bool:
     """两次 commit 之间只改了不参与索引的文件：只推进版本指针与运行记录。"""
     try:
         with closing(open_sqlite(_db(), row_factory=True)) as conn:

@@ -385,6 +385,14 @@ export default function ExecutionCard({ message }: { message: ChatMessage }) {
           </p>
         )}
 
+        {/* 自动合入降级说明（停在 review 的原因） */}
+        {status === 'review' && meta.auto_merge_note && (
+          <p className="mt-2.5 flex items-start gap-2 rounded-xl bg-warning/10 px-3 py-2 text-[11.5px] leading-5 text-slate-600">
+            <AlertTriangle size={13} strokeWidth={1.8} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
+            <span className="min-w-0 break-words">未自动合入：{meta.auto_merge_note}</span>
+          </p>
+        )}
+
         {/* 终态错误 */}
         {(status === 'failed' || status === 'aborted' || status === 'merged') && meta.error && (
           <p
