@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     executor_extra_args: str = ""
     """驱动器 argv 的附加项，逗号分隔（zcode 经 node 跑时放 cjs 脚本路径）。"""
     executor_timeout_s: int = 1800
+    executor_auto_merge: bool = True
+    """批准执行后，实际改动都在计划文件范围内则自动合入；CI_EXECUTOR_AUTO_MERGE=0 关回双重审批。"""
 
     # ── 评测（源文档 §6）───────────────────────────────────
     eval_seed: int = 7
