@@ -9,6 +9,12 @@ rejected             aborted                aborted（均删隔离 worktree，�
                      （失败/超时）▶ failed
 ```
 
+自动合入（`CI_EXECUTOR_AUTO_MERGE`，默认开）：执行完成进入 review 后，
+若实际改动文件都在批准计划 `plan.files` 范围内，直接走与手动 merge 相同的
+干净检查与 `--no-ff` 合入路径进入 merged；`plan.files` 为空、改动越界、
+工作区不干净或合入失败时停留在 review，并把原因写入
+`result_json.auto_merge_note`（不标 failed）。
+
 线程模型：一个常驻后台线程跑专属 asyncio 事件环，执行任务以协程提交
 （`run_coroutine_threadsafe`）；HTTP 线程只做同步的 DB 迁移与提交。
 每个协程自己开 SQLite 连接——连接不跨线程共享。
@@ -199,6 +205,7 @@ def execution_public(row: dict[str, Any]) -> dict[str, Any]:
         "diff_summary": result.get("diff_summary"),
         "change_card": result.get("change_card"),
         "summary": result.get("summary", ""),
+        "auto_merge_note": result.get("auto_merge_note"),
         "error": result.get("error") or result.get("change_card_error"),
     }
 
@@ -352,9 +359,65 @@ async def _execute_and_review(task_id: str) -> None:
             changed_files=list(result.changed_files),
             diff_summary=summary_diff,
         )
+        if settings.executor_auto_merge:
+            _auto_merge_after_review(task_id)
     else:
         _cleanup_row_worktree(task_id)
         _mark(task_id, FAILED, summary=result.summary, error=result.error)
+
+
+def normalize_plan_path(path: str) -> str:
+    """计划文件与 git diff 相对路径的归一化：去 ./ 前缀、统一分隔符、忽略大小写。"""
+    normalized = path.strip().replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized.casefold()
+
+
+def _auto_merge_blocker(plan: dict[str, Any], changed_files: Any) -> str | None:
+    """返回停留 review 的原因；返回 None 表示实际改动全在批准计划范围内可自动合入。"""
+    raw_planned = plan.get("files") if isinstance(plan, dict) else None
+    planned = {
+        normalize_plan_path(p)
+        for p in (raw_planned or [])
+        if isinstance(p, str) and p.strip()
+    }
+    changed_map = {
+        normalize_plan_path(p): p
+        for p in (changed_files or [])
+        if isinstance(p, str) and p.strip()
+    }
+    if not planned:
+        return "批准的计划未列出改动文件（plan.files 为空），停在 review 等待人工确认"
+    if not changed_map:
+        return "执行结果未报告改动文件，停在 review 等待人工确认"
+    outside = sorted(set(changed_map) - planned)
+    if outside:
+        preview = "、".join(changed_map[path] for path in outside[:5])
+        suffix = f" 等 {len(outside)} 个" if len(outside) > 5 else ""
+        return f"实际改动超出批准的计划文件范围：{preview}{suffix}，停在 review 等待人工确认"
+    return None
+
+
+def _auto_merge_after_review(task_id: str) -> None:
+    """review 后尝试自动合入；越界或合入失败时降级留在 review 并写原因。"""
+    conn = _open()
+    try:
+        row = _load_by_id(conn, task_id)
+        result = _result_json(row)
+        plan = json.loads(row["plan_json"])
+        reason = _auto_merge_blocker(plan, result.get("changed_files"))
+        if reason is None:
+            try:
+                _do_merge(conn, row, MERGED)
+            except Exception as exc:  # noqa: BLE001 —— 合入异常降级回 review，不标 failed
+                reason = f"自动合入失败：{exc}"
+        if reason is not None:
+            result = _result_json(_load_by_id(conn, task_id))
+            result["auto_merge_note"] = reason
+            _patch(conn, task_id, result_json=json.dumps(result, ensure_ascii=False))
+    finally:
+        conn.close()
 
 
 def _do_merge(conn: sqlite3.Connection, row: dict[str, Any], target: str) -> None:
