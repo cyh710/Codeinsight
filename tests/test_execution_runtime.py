@@ -399,8 +399,8 @@ def test_prompt_and_tool_encourage_propose_execution_for_feature_requests() -> N
     assert "这是把修改请求交给执行流程的正确方式" in description
 
 
-def test_dev_task_hint_reaches_model_for_modification_request(mini: dict) -> None:
-    """模型可在首轮看到服务端提醒；普通问答不带提醒。"""
+def test_dev_mode_hint_reaches_model_and_normal_question_has_none(mini: dict) -> None:
+    """用户手动开启开发模式时附带执行指令；普通问答不附加关键词提醒。"""
     provider = FakeProvider([[StreamChunk(text="我先查看。", finish_reason="stop")]])
     runtime = AgentRuntime(
         provider=provider,
@@ -414,6 +414,7 @@ def test_dev_task_hint_reaches_model_for_modification_request(mini: dict) -> Non
             runtime,
             project_id=mini["pid"],
             question="为这个项目增加任务优先级功能",
+            dev_mode=True,
         )
     )
     first_user = next(m["content"] for m in provider.calls[0] if m["role"] == "user")

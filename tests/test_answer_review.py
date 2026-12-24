@@ -188,7 +188,7 @@ def test_rephrase_does_not_rebind_old_index_or_unavailable_source(reviewed, data
         # 续讲不依赖源目录读取；历史对话仍可继续，不伪造已重新读取源码的引用。
         assert failed["response_kind"] == "rephrase" and failed["text"]
         assert "收件窗口" in failed["text"] and not failed["citations"]
-        assert any("保存的工作区源码快照" in str(m.get("content")) for m in reviewed.calls[-1])
+        assert any("上一轮问题" in str(m.get("content")) for m in reviewed.calls[-1])
         with open_sqlite(db_path(data_dir)) as conn:
             conn.execute("UPDATE repo_state SET index_epoch=index_epoch+1 WHERE project_id=1")
             conn.commit()
@@ -196,8 +196,7 @@ def test_rephrase_does_not_rebind_old_index_or_unavailable_source(reviewed, data
             "/query", json={**body, "conversation_id": old_cid, "question": "再简单一点"}
         ).json()
         assert stale["tools_used"] == [] and not stale["citations"]
-        # 工作区快照续讲保留来源边界提醒；不强制重读源码，也不伪造新引用。
-        assert any("保存的工作区源码快照" in str(m.get("content")) for m in reviewed.calls[-1])
+        assert any("上一轮问题" in str(m.get("content")) for m in reviewed.calls[-1])
 
 
 def test_knowledge_followup_reuses_versioned_chapter_without_project_citations(reviewed):

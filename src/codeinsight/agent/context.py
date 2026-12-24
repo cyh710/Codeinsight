@@ -131,8 +131,22 @@ def assemble(
     dropped = 0
     kept_current: list[list[dict[str, Any]]] = []
     kept_prior: list[list[dict[str, Any]]] = []
+    kept_prior_indices: set[int] = set()
 
-    # 本轮的工具交互优先级最高：它们是回答当前问题的直接依据。
+    # 先为近期对话预留一部分空间，避免大量工具结果把之前的讨论完全挤掉。
+    dialogue_reserve = budget.max_turn_bytes // 3
+    reserved_used = 0
+    for index in range(len(prior_groups) - 1, -1, -1):
+        group = prior_groups[index]
+        size = sum(message_bytes(message) for message in group)
+        if reserved_used + size > dialogue_reserve or used + size > budget.max_turn_bytes:
+            continue
+        kept_prior.append(group)
+        kept_prior_indices.add(index)
+        used += size
+        reserved_used += size
+
+    # 本轮工具结果使用其余预算。
     for group in reversed(current_groups):
         size = sum(message_bytes(message) for message in group)
         if used + size > budget.max_turn_bytes:
@@ -141,7 +155,11 @@ def assemble(
         kept_current.append(group)
         used += size
 
-    for group in reversed(prior_groups):
+    # 剩余空间继续容纳更早的对话；仍放不下的整组丢弃。
+    for index in range(len(prior_groups) - 1, -1, -1):
+        if index in kept_prior_indices:
+            continue
+        group = prior_groups[index]
         size = sum(message_bytes(message) for message in group)
         if used + size > budget.max_turn_bytes:
             dropped += 1

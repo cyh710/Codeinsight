@@ -38,9 +38,8 @@ class BrowserProvider:
             return (
                 content.startswith("服务端阅读目标检查：")
                 or content.startswith("项目索引在本轮中已更新")
-                or content.startswith("围绕原问题直接回答；确有缺口时只补查必要部分")
-                or "回答只依据本回合已经查到的材料" in content
-                or content.startswith("已取得跨文件线索：需要核对实现时直接读取相关文件")
+                or content.startswith("本轮工具调用已结束，请结合当前对话")
+                or content.startswith("已有信息足够时直接回答，需要时再补充查阅。")
             )
 
         user_indices = [i for i, m in enumerate(messages) if m["role"] == "user"]

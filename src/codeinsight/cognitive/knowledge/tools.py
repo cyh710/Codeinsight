@@ -19,10 +19,8 @@ _KIND_LABELS = {"textbook": "教材", "topic": "项目专题", "reference": "参
 class SearchKnowledgeTool:
     name = "search_knowledge"
     description = (
-        "在统一知识库（基础教材、项目专题、参考资料）中按语义/关键词发现相关资料。"
-        "只返回标题、摘要、章节、阅读入口、topic_id 与相关性线索，不返回完整正文；"
-        "需要具体内容或用户指定资料时再用 read_knowledge_topic 读取。"
-        "资料内容不是项目代码证据，不能证明当前项目采用了某项技术。"
+        "在统一知识库（基础教材、项目专题、参考资料）中检索相关资料，"
+        "返回标题、摘要、章节、阅读入口、topic_id 与相关性线索，不返回完整正文。"
     )
     parameters = {
         "type": "object",
@@ -126,9 +124,8 @@ class SearchKnowledgeTool:
 class ReadKnowledgeTopicTool:
     name = "read_knowledge_topic"
     description = (
-        "按 topic_id / section_id 读取知识库（教材、项目专题或参考资料）的具体章节正文。"
-        "topic_id 与 section_id 使用 search_knowledge 或保存专题时返回的值；"
-        "不指定 section_id 时读取第一节。内容标为知识资料，来源与项目 file:line 分开。"
+        "按 topic_id / section_id 读取知识库（教材、项目专题或参考资料）的章节正文；"
+        "不指定 section_id 时读取第一节。"
     )
     parameters = {
         "type": "object",
@@ -332,13 +329,11 @@ def _prepare_topic_sources(
 class SaveKnowledgeTopicTool:
     name = "save_knowledge_topic"
     description = (
-        "把用户明确要求生成、整理或保存的系统化知识专题保存到知识库（项目专题）。"
-        "普通技术讲解不要调用；如果发现内容值得系统整理，可以先建议用户创建专题，等用户确认或明确要求后再保存。"
-        "正文使用 Markdown，可用二级标题 `## 标题` 分节，可包含公式、图表和 SVG/交互围栏块。"
-        "扩写/修改已有专题时传 topic_id：追加整篇内容用 append=true；"
-        "修改指定章节用 section_id（可带 section_title 改标题），section_append=true 表示在该章节内追加，"
-        "否则替换该章节；只传 section_title 可新增一节。已有专题会校验项目归属，不能跨项目修改。"
-        "sources 只填写本回合实际查阅过的源码/知识资料/网页来源；保存后返回 /learn/topic-N 阅读入口。"
+        "保存用户要求创建、整理或更新的项目知识专题，正文使用 Markdown，可用二级标题分节。"
+        "更新已有专题传 topic_id：追加整篇内容用 append=true；"
+        "修改指定章节用 section_id（可带 section_title 改标题），section_append=true 在该章节内追加，"
+        "否则替换该章节；只传 section_title 可新增一节。"
+        "sources 填写来源列表；返回 /learn/topic-N 阅读入口。"
     )
     parameters = {
         "type": "object",

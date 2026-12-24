@@ -93,10 +93,7 @@ class BaseTool:
                 citation.setdefault("source_kind", "index")
                 citation.setdefault("index_epoch", state[0] if state else 0)
                 citation.setdefault("head_commit", state[1] if state else None)
-            content = (
-                "以下来自索引快照，可用于定位；解释当前实现时以 read_file 读取的工作区内容为准。\n"
-                + content
-            )
+            content = "资料来源：项目索引快照。\n" + content
         if data and not error:
             from codeinsight.agent.source_scope import CURRENT_SCOPE
             from codeinsight.cognitive.source_targets import citation_target, indexed_target

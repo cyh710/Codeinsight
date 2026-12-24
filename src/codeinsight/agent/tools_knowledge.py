@@ -46,10 +46,7 @@ def _to_instance(row: Any) -> ConceptInstance:
 
 class ListConceptsTool(BaseTool):
     name = "list_concepts"
-    description = (
-        "列出本项目识别到的技术概念，可按关键词过滤。"
-        "回答「这个项目用了哪些技术/设计」或想看概念清单时用。"
-    )
+    description = "列出本项目识别到的技术概念，可按关键词过滤。"
     parameters = {
         "type": "object",
         "properties": {
@@ -117,9 +114,8 @@ class ListConceptsTool(BaseTool):
 class ExplainConceptTool(BaseTool):
     name = "explain_concept"
     description = (
-        "获取一个技术概念的本体要点和本项目实例/调用关系，供你结合通用知识自行解释"
-        "（不额外调用模型）：quick=一句话定义，project=定义与项目落点，"
-        "deep=再补充原理、设计取舍与替代方式。用户问「这个项目哪里用了 X / X 在本项目怎么用」时用。"
+        "获取一个技术概念的本体要点和本项目实例/调用关系（不额外调用模型）："
+        "quick=一句话定义，project=定义与项目落点，deep=再补充原理、设计取舍与替代方式。"
     )
     parameters = {
         "type": "object",
@@ -184,7 +180,7 @@ class ExplainConceptTool(BaseTool):
             lines.extend(
                 [
                     "",
-                    "本体要点（供你用自己的话解释，不要照抄清单）：",
+                    "本体要点：",
                     concept.principles or concept.summary,
                 ]
             )
@@ -258,10 +254,7 @@ class ExplainConceptTool(BaseTool):
 
 class FindConceptInstancesTool(BaseTool):
     name = "find_concept_instances"
-    description = (
-        "列出某个概念在本项目里的具体落点（file:line 与检测证据）。"
-        "用户问「这个项目哪里用了 X」时用。"
-    )
+    description = "列出某个概念在本项目里的具体落点（file:line 与检测证据）。"
     parameters = {
         "type": "object",
         "properties": {
